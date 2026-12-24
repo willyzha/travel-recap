@@ -1,0 +1,868 @@
+/* ============================================================================
+ * Travel Rewind — Human-Edited Dual Theme Stylesheet
+ *   - body.theme-editorial : Documentary / Vox / Condé Nast Traveler
+ *   - body.theme-apple     : Ultra-Minimal Apple / Modern Cinema Reel
+ * ============================================================================ */
+
+:root {
+  --font-serif: "Playfair Display", Georgia, "Times New Roman", serif;
+  --font-editorial-sans: "DM Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-apple-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  --ink-cream: #fbf7ef;
+  --ink-cream-soft: rgba(248, 243, 232, 0.78);
+  --ink-cream-muted: rgba(248, 243, 232, 0.54);
+  --accent-flight: #fbf7ef;
+  --accent-drive: #e8844c;
+  --accent-train: #49b88e;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #04070e;
+  color: #ffffff;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+#stage {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+}
+
+#starfield,
+#map,
+#arc-overlay,
+#vignette,
+#grain-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+#starfield {
+  z-index: 0;
+  pointer-events: none;
+}
+
+#map {
+  z-index: 1;
+}
+
+#arc-overlay {
+  z-index: 2;
+  pointer-events: none;
+}
+
+#vignette {
+  z-index: 3;
+  pointer-events: none;
+}
+
+#grain-overlay {
+  z-index: 4;
+  pointer-events: none;
+  mix-blend-mode: overlay;
+}
+
+/* Keep attribution whisper-quiet */
+.maplibregl-ctrl-bottom-right,
+.maplibregl-ctrl-bottom-left {
+  opacity: 0.24;
+  transform: scale(0.75);
+  transform-origin: bottom right;
+}
+
+.hidden {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.is-empty {
+  display: none !important;
+}
+
+/* ============================================================================
+ * THEME A: DOCUMENTARY EDITORIAL (Playfair Display + DM Sans + Film Print)
+ * ============================================================================ */
+body.theme-editorial {
+  font-family: var(--font-editorial-sans);
+  color: var(--ink-cream);
+}
+
+body.theme-editorial #map {
+  filter: contrast(1.06) saturate(0.92) sepia(0.08);
+}
+
+body.theme-editorial #grain-overlay {
+  opacity: 0.042;
+}
+
+body.theme-editorial #vignette {
+  background:
+    radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 48%, rgba(10, 8, 6, 0.58) 100%),
+    linear-gradient(
+      to bottom,
+      rgba(10, 8, 6, 0.44) 0%,
+      rgba(10, 8, 6, 0) 20%,
+      rgba(10, 8, 6, 0) 60%,
+      rgba(10, 8, 6, 0.84) 100%
+    );
+}
+
+/* Editorial Archival Print Photo Card */
+body.theme-editorial #photo-card {
+  position: absolute;
+  z-index: 12;
+  left: 50%;
+  bottom: clamp(148px, 11.2vh, 218px);
+  width: min(76vw, 760px);
+  background: #f6f2ea;
+  padding: clamp(12px, 1.5vmin, 18px) clamp(12px, 1.5vmin, 18px) clamp(16px, 2vmin, 26px);
+  border-radius: 5px;
+  box-shadow: 0 36px 82px rgba(0, 0, 0, 0.68), 0 4px 18px rgba(0, 0, 0, 0.35);
+  transform-origin: center bottom;
+  will-change: transform, opacity;
+}
+
+body.theme-editorial .photo-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 2px;
+  overflow: hidden;
+  background: #1a1816;
+}
+
+body.theme-editorial .photo-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 14px;
+  padding: clamp(12px, 1.6vmin, 20px) 4px 0 4px;
+}
+
+body.theme-editorial .photo-city {
+  font-family: var(--font-serif);
+  font-size: clamp(22px, 2.8vmin, 38px);
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: #181614;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.theme-editorial .photo-sub {
+  font-family: var(--font-editorial-sans);
+  font-size: clamp(12px, 1.25vmin, 17px);
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #6b6358;
+  white-space: nowrap;
+}
+
+/* Editorial Unboxed Map-Only Destination Spotlight */
+body.theme-editorial #location-banner {
+  position: absolute;
+  z-index: 12;
+  left: clamp(32px, 5.5vw, 68px);
+  right: clamp(32px, 5.5vw, 68px);
+  bottom: clamp(146px, 11.2vh, 214px);
+  text-align: left;
+  will-change: transform, opacity;
+}
+
+body.theme-editorial .location-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-editorial-sans);
+  font-size: clamp(13px, 1.45vmin, 20px);
+  font-weight: 500;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: rgba(246, 240, 228, 0.84);
+  margin-bottom: 10px;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.78);
+}
+
+body.theme-editorial .location-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent-flight);
+}
+
+body.theme-editorial .location-dot.mode-drive {
+  background: var(--accent-drive);
+}
+
+body.theme-editorial .location-dot.mode-train {
+  background: var(--accent-train);
+}
+
+body.theme-editorial .location-title {
+  font-family: var(--font-serif);
+  font-size: clamp(44px, 7.2vmin, 92px);
+  font-weight: 700;
+  line-height: 0.98;
+  letter-spacing: -0.02em;
+  color: var(--ink-cream);
+  text-shadow: 0 10px 36px rgba(0, 0, 0, 0.68);
+}
+
+body.theme-editorial .location-region {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: clamp(22px, 3.1vmin, 40px);
+  font-weight: 600;
+  color: rgba(246, 238, 222, 0.88);
+  margin-top: 6px;
+  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.72);
+}
+
+/* Editorial Hairline Footer */
+body.theme-editorial #timeline-bar {
+  position: absolute;
+  left: clamp(32px, 5.5vw, 68px);
+  right: clamp(32px, 5.5vw, 68px);
+  bottom: clamp(30px, 3.4vh, 62px);
+  z-index: 10;
+}
+
+body.theme-editorial .footer-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 12px;
+  color: rgba(248, 243, 232, 0.88);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.82);
+}
+
+body.theme-editorial .footer-title {
+  font-size: clamp(12px, 1.3vmin, 17px);
+  font-weight: 500;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: rgba(248, 243, 232, 0.78);
+}
+
+body.theme-editorial .footer-odometer {
+  font-size: clamp(17px, 1.9vmin, 25px);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+body.theme-editorial .total-unit {
+  font-size: 0.68em;
+  font-weight: 400;
+  opacity: 0.74;
+}
+
+body.theme-editorial .timeline-track {
+  width: 100%;
+  height: 2px;
+  background: rgba(248, 243, 232, 0.26);
+  overflow: hidden;
+}
+
+body.theme-editorial .timeline-fill {
+  width: 0%;
+  height: 100%;
+  background: var(--ink-cream);
+}
+
+body.theme-editorial .timeline-months {
+  margin-top: 10px;
+  display: flex;
+  justify-content: space-between;
+  font-size: clamp(9px, 0.95vmin, 13px);
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  color: var(--ink-cream-muted);
+}
+
+/* Editorial Intro Card */
+body.theme-editorial #intro-card {
+  background: radial-gradient(circle at 50% 48%, rgba(12, 10, 8, 0.34) 0%, rgba(6, 5, 4, 0.78) 100%);
+}
+
+body.theme-editorial .intro-eyebrow {
+  font-family: var(--font-editorial-sans);
+  font-size: clamp(13px, 1.45vmin, 18px);
+  font-weight: 500;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: rgba(248, 243, 232, 0.78);
+  margin-bottom: 22px;
+}
+
+body.theme-editorial .intro-title {
+  font-family: var(--font-serif);
+  font-size: clamp(50px, 7.6vmin, 98px);
+  font-weight: 700;
+  line-height: 1.02;
+  letter-spacing: -0.02em;
+  color: var(--ink-cream);
+  text-shadow: 0 14px 40px rgba(0, 0, 0, 0.62);
+}
+
+body.theme-editorial .intro-divider {
+  width: 72px;
+  height: 1px;
+  margin: 28px auto;
+  background: rgba(248, 243, 232, 0.45);
+}
+
+body.theme-editorial .intro-subtitle {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-size: clamp(24px, 3.2vmin, 42px);
+  font-weight: 600;
+  color: rgba(248, 243, 232, 0.88);
+  text-shadow: 0 6px 24px rgba(0, 0, 0, 0.62);
+}
+
+/* Editorial Outro Summary Card (Unboxed Documentary Scrim) */
+body.theme-editorial #outro-card {
+  background: radial-gradient(circle at 50% 50%, rgba(10, 9, 8, 0.64) 0%, rgba(5, 4, 3, 0.88) 100%);
+}
+
+body.theme-editorial .outro-inner {
+  width: min(88vw, 760px);
+  padding: clamp(24px, 3.8vmin, 44px);
+}
+
+body.theme-editorial .outro-eyebrow {
+  font-family: var(--font-editorial-sans);
+  font-size: clamp(12px, 1.3vmin, 16px);
+  font-weight: 500;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: rgba(248, 243, 232, 0.72);
+  margin-bottom: 12px;
+}
+
+body.theme-editorial .outro-title {
+  font-family: var(--font-serif);
+  font-size: clamp(36px, 5vmin, 62px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ink-cream);
+  margin-bottom: 24px;
+}
+
+body.theme-editorial .outro-subtitle {
+  font-family: var(--font-serif);
+  font-style: italic;
+  margin-top: -16px;
+  margin-bottom: 26px;
+  font-size: clamp(18px, 2.2vmin, 28px);
+  color: var(--ink-cream-soft);
+}
+
+body.theme-editorial .stat-hero-value {
+  font-family: var(--font-serif);
+  font-size: clamp(54px, 7.6vmin, 96px);
+  font-weight: 700;
+  line-height: 1.04;
+  color: var(--ink-cream);
+  font-variant-numeric: tabular-nums;
+}
+
+body.theme-editorial .stat-unit {
+  font-family: var(--font-editorial-sans);
+  font-size: 0.36em;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-cream-soft);
+}
+
+body.theme-editorial .outro-rule {
+  width: 100%;
+  height: 1px;
+  margin: clamp(20px, 2.8vmin, 32px) 0;
+  background: rgba(248, 243, 232, 0.22);
+}
+
+body.theme-editorial .stat-value {
+  font-family: var(--font-serif);
+  font-size: clamp(34px, 4.8vmin, 58px);
+  font-weight: 700;
+  color: var(--ink-cream);
+  font-variant-numeric: tabular-nums;
+}
+
+body.theme-editorial .stat-label {
+  margin-top: 6px;
+  font-family: var(--font-editorial-sans);
+  font-size: clamp(11px, 1.15vmin, 14px);
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--ink-cream-muted);
+}
+
+body.theme-editorial .stat-furthest-city {
+  margin-top: 10px;
+  font-family: var(--font-serif);
+  font-size: clamp(28px, 3.8vmin, 48px);
+  font-weight: 700;
+  color: var(--ink-cream);
+}
+
+body.theme-editorial .stat-furthest-dist {
+  margin-top: 6px;
+  font-family: var(--font-editorial-sans);
+  font-size: clamp(14px, 1.55vmin, 20px);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  color: #e8a47c;
+}
+
+/* ============================================================================
+ * THEME B: ULTRA-MINIMAL APPLE / MODERN CINEMA REEL (Plus Jakarta Sans)
+ * ============================================================================ */
+body.theme-apple {
+  font-family: var(--font-apple-sans);
+  color: #ffffff;
+}
+
+body.theme-apple #map {
+  filter: contrast(1.04) saturate(1.02);
+}
+
+body.theme-apple #grain-overlay {
+  opacity: 0.016;
+}
+
+body.theme-apple #vignette {
+  background:
+    radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 54%, rgba(0, 0, 0, 0.48) 100%),
+    linear-gradient(
+      to bottom,
+      rgba(0, 0, 0, 0.36) 0%,
+      rgba(0, 0, 0, 0) 18%,
+      rgba(0, 0, 0, 0) 64%,
+      rgba(0, 0, 0, 0.78) 100%
+    );
+}
+
+/* Apple Borderless Cinema Photo Card */
+body.theme-apple #photo-card {
+  position: absolute;
+  z-index: 12;
+  left: 50%;
+  bottom: clamp(144px, 11vh, 212px);
+  width: min(80vw, 800px);
+  background: transparent;
+  padding: 0;
+  transform-origin: center bottom;
+  will-change: transform, opacity;
+}
+
+body.theme-apple .photo-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  border-radius: 22px;
+  overflow: hidden;
+  background: #0a0c10;
+  box-shadow: 0 36px 90px rgba(0, 0, 0, 0.74), 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
+body.theme-apple .photo-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 14px;
+  padding: clamp(14px, 1.7vmin, 20px) 6px 0 6px;
+}
+
+body.theme-apple .photo-city {
+  font-size: clamp(22px, 2.7vmin, 36px);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.78);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+body.theme-apple .photo-sub {
+  font-size: clamp(14px, 1.45vmin, 19px);
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.72);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.78);
+  white-space: nowrap;
+}
+
+/* Apple Unboxed Map-Only Destination Spotlight */
+body.theme-apple #location-banner {
+  position: absolute;
+  z-index: 12;
+  left: clamp(32px, 5.5vw, 68px);
+  right: clamp(32px, 5.5vw, 68px);
+  bottom: clamp(148px, 11.4vh, 214px);
+  text-align: center;
+  will-change: transform, opacity;
+}
+
+body.theme-apple .location-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: clamp(13px, 1.4vmin, 18px);
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.70);
+  margin-bottom: 10px;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.68);
+}
+
+body.theme-apple .location-dot {
+  display: none;
+}
+
+body.theme-apple .location-title {
+  font-size: clamp(42px, 6.6vmin, 84px);
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -0.04em;
+  color: #ffffff;
+  text-shadow: 0 12px 42px rgba(0, 0, 0, 0.58);
+}
+
+body.theme-apple .location-region {
+  font-size: clamp(20px, 2.5vmin, 32px);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: rgba(255, 255, 255, 0.78);
+  margin-top: 8px;
+  text-shadow: 0 4px 22px rgba(0, 0, 0, 0.62);
+}
+
+/* Apple Razor-Thin Footer */
+body.theme-apple #timeline-bar {
+  position: absolute;
+  left: clamp(32px, 5.5vw, 68px);
+  right: clamp(32px, 5.5vw, 68px);
+  bottom: clamp(30px, 3.4vh, 62px);
+  z-index: 10;
+}
+
+body.theme-apple .footer-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 12px;
+  color: rgba(255, 255, 255, 0.88);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.78);
+}
+
+body.theme-apple .footer-title {
+  font-size: clamp(12px, 1.3vmin, 17px);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.66);
+}
+
+body.theme-apple .footer-odometer {
+  font-size: clamp(17px, 1.9vmin, 25px);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+body.theme-apple .total-unit {
+  font-size: 0.68em;
+  font-weight: 500;
+  opacity: 0.66;
+}
+
+body.theme-apple .timeline-track {
+  width: 100%;
+  height: 3px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+}
+
+body.theme-apple .timeline-fill {
+  width: 0%;
+  height: 100%;
+  border-radius: 99px;
+  background: #ffffff;
+}
+
+body.theme-apple .timeline-months {
+  margin-top: 10px;
+  display: flex;
+  justify-content: space-between;
+  font-size: clamp(9px, 0.95vmin, 13px);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.48);
+}
+
+/* Apple Intro Card */
+body.theme-apple #intro-card {
+  background: radial-gradient(circle at 50% 48%, rgba(4, 6, 10, 0.30) 0%, rgba(2, 3, 6, 0.76) 100%);
+}
+
+body.theme-apple .intro-eyebrow {
+  font-size: clamp(13px, 1.4vmin, 18px);
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.68);
+  margin-bottom: 18px;
+}
+
+body.theme-apple .intro-title {
+  font-size: clamp(48px, 7.2vmin, 94px);
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -0.04em;
+  color: #ffffff;
+  text-shadow: 0 14px 44px rgba(0, 0, 0, 0.56);
+}
+
+body.theme-apple .intro-divider {
+  width: 56px;
+  height: 2px;
+  border-radius: 99px;
+  margin: 26px auto;
+  background: rgba(255, 255, 255, 0.42);
+}
+
+body.theme-apple .intro-subtitle {
+  font-size: clamp(22px, 2.8vmin, 36px);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: rgba(255, 255, 255, 0.84);
+}
+
+/* Apple Outro Summary Card */
+body.theme-apple #outro-card {
+  background: radial-gradient(circle at 50% 50%, rgba(4, 6, 10, 0.60) 0%, rgba(2, 3, 6, 0.86) 100%);
+}
+
+body.theme-apple .outro-inner {
+  width: min(88vw, 760px);
+  padding: clamp(24px, 3.8vmin, 44px);
+}
+
+body.theme-apple .outro-eyebrow {
+  font-size: clamp(12px, 1.3vmin, 16px);
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.64);
+  margin-bottom: 10px;
+}
+
+body.theme-apple .outro-title {
+  font-size: clamp(34px, 4.8vmin, 58px);
+  font-weight: 800;
+  letter-spacing: -0.035em;
+  color: #ffffff;
+  margin-bottom: 24px;
+}
+
+body.theme-apple .outro-subtitle {
+  margin-top: -16px;
+  margin-bottom: 24px;
+  font-size: clamp(16px, 2vmin, 24px);
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+body.theme-apple .stat-hero-value {
+  font-size: clamp(54px, 7.6vmin, 96px);
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  line-height: 1.02;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+body.theme-apple .stat-unit {
+  font-size: 0.38em;
+  font-weight: 600;
+  letter-spacing: 0;
+  color: rgba(255, 255, 255, 0.66);
+}
+
+body.theme-apple .outro-rule {
+  width: 100%;
+  height: 1px;
+  margin: clamp(20px, 2.8vmin, 32px) 0;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+body.theme-apple .stat-value {
+  font-size: clamp(34px, 4.8vmin, 58px);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+body.theme-apple .stat-label {
+  margin-top: 6px;
+  font-size: clamp(11px, 1.15vmin, 14px);
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.56);
+}
+
+body.theme-apple .stat-furthest-city {
+  margin-top: 10px;
+  font-size: clamp(28px, 3.8vmin, 46px);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+}
+
+body.theme-apple .stat-furthest-dist {
+  margin-top: 6px;
+  font-size: clamp(14px, 1.55vmin, 20px);
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+/* ============================================================================
+ * SHARED COMPONENT LAYOUTS & RESPONSIVE LANDSCAPE (16:9) OVERRIDES
+ * ============================================================================ */
+#photo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+#intro-card,
+#outro-card {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: clamp(28px, 4vw, 64px);
+}
+
+#intro-card {
+  z-index: 20;
+}
+
+#outro-card {
+  z-index: 22;
+}
+
+.intro-inner,
+.outro-inner {
+  max-width: 860px;
+  will-change: transform, opacity;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: clamp(12px, 2vmin, 28px);
+}
+
+.stats-grid.has-trains {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.stat-box {
+  padding: 6px 4px;
+}
+
+@media (max-aspect-ratio: 9/10) {
+  .stats-grid.has-trains {
+    grid-template-columns: repeat(2, 1fr);
+    row-gap: 24px;
+  }
+}
+
+/* Landscape (16:9) positioning */
+@media (min-aspect-ratio: 11/10) {
+  body.theme-editorial #photo-card,
+  body.theme-apple #photo-card {
+    left: auto;
+    right: clamp(36px, 4vw, 72px);
+    bottom: clamp(128px, 13vh, 168px);
+    width: min(33vw, 490px);
+  }
+
+  body.theme-editorial #location-banner {
+    bottom: clamp(128px, 13vh, 168px);
+    max-width: 62vw;
+  }
+
+  body.theme-apple #location-banner {
+    bottom: clamp(128px, 13vh, 168px);
+  }
+}
+
+/* ========================= Preview Controls ========================= */
+#preview-controls {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: rgba(8, 10, 14, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  padding: 8px 16px;
+}
+
+#btn-play {
+  background: #fbf7ef;
+  color: #111318;
+  border: none;
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#scrubber {
+  width: 240px;
+}
+
+#time-readout {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #e2e8f0;
+  min-width: 96px;
+}

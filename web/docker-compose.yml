@@ -1,0 +1,28 @@
+services:
+  travel-recap:
+    build:
+      context: ..
+      dockerfile: web/Dockerfile
+    image: ghcr.io/willyzha/travel-recap:latest
+    container_name: travel-recap
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      # Optional: pre-fill your self-hosted Immich URL in the family login form
+      - IMMICH_URL=${IMMICH_URL:-}
+      - RECAP_JOBS_DIR=/work/jobs
+      - THEME=editorial
+      - UNITS=km
+    volumes:
+      - ./work:/work
+      # Optional: mount a local photo folder read-only for server-side folder scanning
+      # - /mnt/photos:/photos:ro
+    # Uncomment below on NVIDIA GPU hosts (e.g. Unraid with NVIDIA Container Toolkit) for NVENC + GPU WebGL:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]

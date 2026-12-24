@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2026 Travel Recap</title>
+  <link rel="stylesheet" href="./vendor/maplibre-gl.css" />
+  <link rel="stylesheet" href="./vendor/fonts.css" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body class="theme-editorial">
+  <div id="stage">
+    <!-- Deep space starfield backdrop -->
+    <canvas id="starfield"></canvas>
+
+    <!-- MapLibre GL JS v5 3D Globe -->
+    <div id="map"></div>
+
+    <!-- Refined cartographic routes, pins, vehicle silhouettes & direct city labels -->
+    <canvas id="arc-overlay"></canvas>
+
+    <!-- Subtle editorial vignette -->
+    <div id="vignette"></div>
+
+    <!-- Organic film grain texture -->
+    <canvas id="grain-overlay"></canvas>
+
+    <!-- Editorial / Borderless Cinema Hero Photo Card -->
+    <aside id="photo-card" class="hidden" aria-hidden="true">
+      <div class="photo-frame">
+        <img id="photo-img" alt="Destination highlight" />
+      </div>
+      <div class="photo-meta">
+        <div class="photo-city" id="photo-city"></div>
+        <div class="photo-sub" id="photo-sub"></div>
+      </div>
+    </aside>
+
+    <!-- Unboxed Editorial Destination Spotlight (used in --no-photos map-only mode) -->
+    <aside id="location-banner" class="hidden" aria-hidden="true">
+      <div class="location-eyebrow">
+        <span class="location-dot" id="location-dot"></span>
+        <span id="location-eyebrow-text"></span>
+      </div>
+      <div class="location-title" id="location-title"></div>
+      <div class="location-region" id="location-region"></div>
+    </aside>
+
+    <!-- Unboxed Hairline Footer: quiet year title, live km odometer & smooth year scrub bar -->
+    <footer id="timeline-bar" class="hidden">
+      <div class="footer-meta">
+        <span class="footer-title" id="footer-title">2026 TRAVEL RECAP</span>
+        <span class="footer-odometer"><span id="bottom-total-km">0</span><span class="total-unit" id="bottom-unit"> km</span></span>
+      </div>
+      <div class="timeline-track">
+        <div class="timeline-fill" id="timeline-fill"></div>
+      </div>
+      <div class="timeline-months">
+        <span>JAN</span><span>FEB</span><span>MAR</span><span>APR</span>
+        <span>MAY</span><span>JUN</span><span>JUL</span><span>AUG</span>
+        <span>SEP</span><span>OCT</span><span>NOV</span><span>DEC</span>
+      </div>
+    </footer>
+
+    <!-- Editorial Intro Title Card -->
+    <section id="intro-card">
+      <div class="intro-inner">
+        <h1 class="intro-title" id="intro-title">2026 Travel Recap</h1>
+        <div class="intro-divider" id="intro-divider"></div>
+        <p class="intro-subtitle" id="intro-subtitle"></p>
+      </div>
+    </section>
+
+    <!-- Editorial Final Summary Stats Card -->
+    <section id="outro-card" class="hidden">
+      <div class="outro-inner">
+        <h2 class="outro-title" id="outro-title">2026 Travel Recap</h2>
+        <div class="outro-subtitle" id="outro-subtitle"></div>
+
+        <div class="outro-hero">
+          <div class="stat-hero-value"><span id="stat-km">0</span><span class="stat-unit" id="stat-unit"> km</span></div>
+          <div class="stat-label">Total Distance Traveled</div>
+        </div>
+
+        <div class="outro-rule"></div>
+
+        <div class="stats-grid" id="stats-grid">
+          <div class="stat-box">
+            <div class="stat-value" id="stat-flights">0</div>
+            <div class="stat-label">Flights</div>
+          </div>
+
+          <div class="stat-box">
+            <div class="stat-value" id="stat-drives">0</div>
+            <div class="stat-label">Roadtrips</div>
+          </div>
+
+          <div class="stat-box is-empty" id="stat-box-trains">
+            <div class="stat-value" id="stat-trains">0</div>
+            <div class="stat-label">Trains</div>
+          </div>
+
+          <div class="stat-box">
+            <div class="stat-value" id="stat-cities">0</div>
+            <div class="stat-label">Unique Cities</div>
+          </div>
+        </div>
+
+        <div class="outro-rule"></div>
+
+        <div class="outro-furthest">
+          <div class="stat-label">Furthest From Home</div>
+          <div class="stat-furthest-city" id="stat-furthest-city">—</div>
+          <div class="stat-furthest-dist" id="stat-furthest-dist">0 km away</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Interactive preview controls (automatically hidden in headless ?capture=1 mode) -->
+    <div id="preview-controls" class="hidden">
+      <button id="btn-play" type="button">Pause</button>
+      <input id="scrubber" type="range" min="0" max="1000" value="0" />
+      <span id="time-readout">0.0s / 45.0s</span>
+    </div>
+  </div>
+
+  <script src="./vendor/maplibre-gl.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

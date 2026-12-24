@@ -1,0 +1,173 @@
+"""Unit tests for core clustering, auto home-base detection, HSR rail, units, and map-only mode."""
+
+from __future__ import annotations
+
+import json
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from core.clustering import (
+    build_trip_data,
+    build_trip_data_from_itinerary,
+    cluster_points,
+    detect_primary_home_base,
+    format_itinerary_table,
+    search_cities_offline,
+)
+from core.config import Config, DEFAULT_HOME_BASES, HomeBase
+from core.models import PhotoPoint, haversine_km
+from core.providers.demo import generate_demo_points
+
+
+def _test_config() -> Config:
+    return Config(
+        source="demo",
+        year=2026,
+        title_text="2026 Travel Recap",
+        subtitle_text="Willy",
+        home_bases=list(DEFAULT_HOME_BASES),
+        skip_home_base_photos=False,
+    )
+
+
+def test_default_home_base_is_nyc() -> None:
+    assert DEFAULT_HOME_BASES[0].name == "New York City, NY"
+    dist = haversine_km(40.7128, -74.0060, 42.3601, -71.0589)  # NYC -> Boston
+    assert 295 < dist < 320
+
+
+def test_home_base_collapsing_and_two_bases_preserved() -> None:
+    t0 = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    bases = [
+        HomeBase(name="New York City, NY", lat=40.7128, lon=-74.0060, radius_km=35.0),
+        HomeBase(name="Chicago, IL", lat=41.8781, lon=-87.6298, radius_km=35.0),
+    ]
+    pts = [
+        PhotoPoint("n1", 40.7128, -74.0060, t0),
+        PhotoPoint("n2", 40.7580, -73.9855, t0 + timedelta(days=3)),
+        PhotoPoint("n3", 40.6782, -73.9442, t0 + timedelta(days=7), is_favorite=True),
+        # 2 stray noise photos in Pittsburgh (< 3 -> discarded)
+        PhotoPoint("noise1", 40.4406, -79.9959, t0 + timedelta(days=8)),
+        PhotoPoint("noise2", 40.4410, -79.9950, t0 + timedelta(days=8, hours=1)),
+        # More NYC photos -> merge back into first NYC anchor
+        PhotoPoint("n4", 40.7200, -74.0010, t0 + timedelta(days=12)),
+        # Trip to Chicago (second home base) -> preserved!
+        PhotoPoint("c1", 41.8781, -87.6298, t0 + timedelta(days=20)),
+        PhotoPoint("c2", 41.8800, -87.6250, t0 + timedelta(days=21), is_favorite=True),
+        # Return to NYC
+        PhotoPoint("n5", 40.7128, -74.0060, t0 + timedelta(days=25)),
+    ]
+
+    clusters = cluster_points(pts, bases)
+    assert len(clusters) == 3
+    assert clusters[0].home_base.name == "New York City, NY"
+    assert len(clusters[0].points) == 4
+    assert clusters[1].home_base.name == "Chicago, IL"
+    assert clusters[2].home_base.name == "New York City, NY"
+
+    cfg = _test_config()
+    cfg.home_bases = bases
+    data = build_trip_data(pts, cfg)
+    assert data["summary"]["total_flights"] == 2
+    assert data["stops"][0]["hero_photo_id"] == "n3"
+    assert data["stops"][1]["hero_photo_id"] == "c2"
+
+
+def test_auto_detect_home_base_and_city_search() -> None:
+    pts = generate_demo_points(2026)
+    hb = detect_primary_home_base(pts)
+    assert hb is not None
+    assert "New York" in hb.name
+
+    found = search_cities_offline("Tokyo")
+    assert any("Tokyo" in c["label"] for c in found)
+
+
+def test_demo_dataset_full_pipeline_and_miles_units() -> None:
+    cfg = _test_config()
+    cfg.units = "mi"
+    pts = generate_demo_points(2026)
+    data = build_trip_data(pts, cfg)
+
+    labels = [s["label"] for s in data["stops"]]
+    assert all("Reykjavik" not in lbl for lbl in labels)
+    assert data["units"] == "mi"
+    assert data["summary"]["total_flights"] >= 4
+    assert "Tokyo" in data["summary"]["furthest_stop"]["city"] or "Kyoto" in data["summary"]["furthest_stop"]["city"]
+
+    table = format_itinerary_table(data)
+    assert "2026 Travel Recap" in table
+    assert "Dist(mi)" in table
+    assert " mi  |" in table
+
+
+def test_high_speed_rail_detection_and_symmetry(tmp_path: Path) -> None:
+    t0 = datetime(2025, 10, 18, 8, 0, tzinfo=timezone.utc)
+    pts = [
+        PhotoPoint("sh1", 31.2304, 121.4737, t0),
+        PhotoPoint("sh2", 31.2350, 121.4800, t0 + timedelta(hours=4)),
+        PhotoPoint("sh3", 31.2400, 121.4700, t0 + timedelta(hours=8)),
+        PhotoPoint("bj1", 39.9042, 116.4074, t0 + timedelta(days=2)),
+        PhotoPoint("bj2", 39.9100, 116.4100, t0 + timedelta(days=3)),
+        PhotoPoint("bj3", 39.9000, 116.4000, t0 + timedelta(days=4)),
+        PhotoPoint("hsr1", 36.6512, 117.1201, t0 + timedelta(days=4, hours=1, minutes=40)),
+        PhotoPoint("sh4", 31.2304, 121.4737, t0 + timedelta(days=4, hours=4, minutes=28)),
+        PhotoPoint("sh5", 31.2320, 121.4750, t0 + timedelta(days=4, hours=6)),
+        PhotoPoint("sh6", 31.2330, 121.4760, t0 + timedelta(days=4, hours=8)),
+    ]
+
+    cfg = _test_config()
+    cfg.year = 2025
+    data = build_trip_data(pts, cfg)
+    stops = data["stops"]
+    assert len(stops) == 3
+    assert stops[1]["transport_mode"] == "train"
+    assert stops[2]["transport_mode"] == "train"
+    assert data["summary"]["total_trains"] == 2
+
+    itin = {
+        "title": "2025 Travel Recap",
+        "subtitle": "",
+        "year": 2025,
+        "stops": [
+            {"label": "Shanghai, China", "start_date": "2025-10-18", "end_date": "2025-10-19", "mode": "start", "show_photo": True},
+            {"label": "Beijing, China", "start_date": "2025-10-20", "end_date": "2025-10-22", "mode": "hsr", "show_photo": True},
+        ],
+    }
+    itin_path = tmp_path / "itin.json"
+    itin_path.write_text(json.dumps(itin), encoding="utf-8")
+    manual = build_trip_data_from_itinerary(itin_path, pts, cfg)
+    assert manual["stops"][1]["transport_mode"] == "train"
+    assert manual["stops"][1]["country_code"] == "CN"
+    assert manual["summary"]["total_trains"] == 1
+
+
+def test_map_only_no_photos_mode(tmp_path: Path) -> None:
+    cfg = _test_config()
+    cfg.show_photos = False
+    assert cfg.output_video_path.name.endswith("-map-only.mp4")
+
+    pts = generate_demo_points(2026)
+    data = build_trip_data(pts, cfg)
+    assert data["show_photos"] is False
+    assert all(s["skip_photo"] is True for s in data["stops"])
+    assert all(s["hero_photo_id"] is None for s in data["stops"])
+
+    itin = {
+        "title": "2026 Travel Recap",
+        "subtitle": "",
+        "year": 2026,
+        "stops": [
+            {"label": "New York City, NY", "start_date": "2026-01-05", "end_date": "2026-01-20", "mode": "start", "show_photo": False},
+            {"label": "Tokyo, Japan", "start_date": "2026-06-12", "end_date": "2026-06-14", "mode": "flight", "show_photo": True, "photo_id": "pinned-123"},
+        ],
+    }
+    itin_path = tmp_path / "itin_nophoto.json"
+    itin_path.write_text(json.dumps(itin), encoding="utf-8")
+    manual = build_trip_data_from_itinerary(itin_path, pts, cfg)
+    assert manual["show_photos"] is False
+    assert manual["stops"][1]["skip_photo"] is True
+    assert manual["stops"][1]["country_code"] == "JP"

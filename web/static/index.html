@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Travel Recap</title>
+  <link rel="stylesheet" href="/vendor/fonts.css" />
+  <style>
+    :root {
+      --bg: #0c0d10;
+      --surface: #15171c;
+      --surface-2: #1d2027;
+      --border: rgba(251, 247, 239, 0.12);
+      --text: #fbf7ef;
+      --muted: #a19b92;
+      --accent: #e8844c;
+      --accent-green: #49b88e;
+      --serif: "Playfair Display", Georgia, serif;
+      --sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      min-height: 100vh;
+      line-height: 1.45;
+    }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 36px 24px 84px; }
+    header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 32px; border-bottom: 1px solid var(--border); padding-bottom: 20px; }
+    h1 { font-family: var(--serif); font-size: 38px; font-weight: 700; letter-spacing: -0.02em; }
+    .tagline { color: var(--muted); font-size: 14px; margin-top: 4px; }
+    .badge { font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; }
+    .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 24px; margin-bottom: 20px; }
+    .panel h2 { font-family: var(--serif); font-size: 22px; margin-bottom: 16px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 18px; }
+    .tab { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); border-radius: 10px; padding: 9px 16px; font-family: var(--sans); font-size: 14px; font-weight: 600; cursor: pointer; }
+    .tab.active { background: var(--text); color: #111318; border-color: var(--text); }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; }
+    label { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); margin-bottom: 6px; }
+    input, select {
+      width: 100%;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-family: var(--sans);
+      font-size: 14px;
+    }
+    .row { display: flex; gap: 10px; align-items: center; }
+    .btn {
+      background: var(--accent);
+      color: #111318;
+      border: none;
+      border-radius: 10px;
+      padding: 11px 20px;
+      font-family: var(--sans);
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+    .btn-green { background: var(--accent-green); color: #052e16; }
+    .hidden { display: none !important; }
+    .status-line { font-size: 13px; color: var(--muted); margin-top: 10px; }
+    .status-line.ok { color: var(--accent-green); }
+    .status-line.err { color: #f87171; }
+    .stops-table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
+    .stops-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); padding: 8px; border-bottom: 1px solid var(--border); }
+    .stops-table td { padding: 8px; border-bottom: 1px solid rgba(251,247,239,0.06); vertical-align: middle; }
+    .thumb { width: 64px; height: 48px; object-fit: cover; border-radius: 6px; background: #222; display: block; }
+    .progress-bar { width: 100%; height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin: 14px 0; }
+    .progress-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.25s ease; }
+    video { width: 100%; max-height: 520px; border-radius: 12px; background: #000; margin-top: 16px; }
+    .actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 18px; }
+    .city-suggestions { position: relative; }
+    .city-list { position: absolute; left: 0; right: 0; top: 100%; background: #1f222a; border: 1px solid var(--border); border-radius: 10px; z-index: 20; max-height: 200px; overflow-y: auto; }
+    .city-list div { padding: 9px 12px; cursor: pointer; font-size: 13px; }
+    .city-list div:hover { background: rgba(251,247,239,0.08); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Travel Recap</h1>
+        <p class="tagline">Turn your geotagged year in photos into a 3D globe film — local folders or Immich.</p>
+      </div>
+      <span class="badge" id="mode-badge">WEB</span>
+    </header>
+
+    <!-- STEP 1: Source & Settings -->
+    <section class="panel" id="step-1">
+      <h2>1. Choose Photo Source & Style</h2>
+      <div class="tabs">
+        <button class="tab active" data-source="local">Local Photo Folder</button>
+        <button class="tab" data-source="immich">Immich Server</button>
+        <button class="tab" data-source="demo">Demo Trips</button>
+      </div>
+
+      <!-- Local folder source -->
+      <div id="src-local">
+        <label>Photo Folder (scans JPG, PNG, WEBP, HEIC EXIF GPS)</label>
+        <div class="row">
+          <input id="local-folder" placeholder="/path/to/your/photos" />
+          <button class="btn btn-ghost hidden" id="btn-pick-input" type="button">Browse…</button>
+        </div>
+      </div>
+
+      <!-- Immich source -->
+      <div id="src-immich" class="hidden">
+        <div class="grid-3">
+          <div>
+            <label>Immich URL</label>
+            <input id="immich-url" placeholder="https://immich.example.com" />
+          </div>
+          <div>
+            <label>Email</label>
+            <input id="immich-email" type="email" placeholder="you@example.com" />
+          </div>
+          <div>
+            <label>Password (or paste API Key below)</label>
+            <input id="immich-password" type="password" placeholder="••••••••" />
+          </div>
+        </div>
+        <div class="row" style="margin-top: 12px;">
+          <input id="immich-apikey" placeholder="Optional: Immich API Key (if using SSO/OAuth)" />
+          <button class="btn btn-ghost" id="btn-immich-login" type="button">Connect</button>
+        </div>
+        <div class="status-line" id="immich-status">Not connected. Credentials stay in memory only.</div>
+      </div>
+
+      <!-- Common settings -->
+      <div class="grid-3" style="margin-top: 18px;">
+        <div>
+          <label>Year</label>
+          <input id="year" type="number" value="2026" min="2000" max="2100" />
+        </div>
+        <div>
+          <label>Title</label>
+          <input id="title" value="2026 Travel Recap" />
+        </div>
+        <div>
+          <label>Subtitle (optional)</label>
+          <input id="subtitle" value="" placeholder="Blank for privacy" />
+        </div>
+        <div>
+          <label>Theme</label>
+          <select id="theme">
+            <option value="editorial" selected>Documentary Editorial</option>
+            <option value="apple">Ultra-Minimal Apple</option>
+          </select>
+        </div>
+        <div>
+          <label>Photos</label>
+          <select id="show-photos">
+            <option value="true" selected>Show Highlight Photos</option>
+            <option value="false">Map-Only (Locations Only)</option>
+          </select>
+        </div>
+        <div>
+          <label>Units</label>
+          <select id="units">
+            <option value="km" selected>Kilometres (km)</option>
+            <option value="mi">Miles (mi)</option>
+          </select>
+        </div>
+        <div>
+          <label>Aspect Ratio</label>
+          <select id="resolution">
+            <option value="1080x1920" selected>9:16 Vertical (Reels/Phones)</option>
+            <option value="1920x1080">16:9 Horizontal (Widescreen)</option>
+          </select>
+        </div>
+        <div>
+          <label>Duration (seconds)</label>
+          <input id="duration" type="number" value="40" min="15" max="120" />
+        </div>
+        <div class="city-suggestions">
+          <label>Home Base (leave blank to auto-detect)</label>
+          <input id="home-city" placeholder="Auto-detect from photos" autocomplete="off" />
+          <div class="city-list hidden" id="city-list"></div>
+        </div>
+      </div>
+
+      <div id="output-dir-row" class="hidden" style="margin-top: 14px;">
+        <label>Output Video Folder</label>
+        <div class="row">
+          <input id="output-dir" placeholder="~/Videos" />
+          <button class="btn btn-ghost" id="btn-pick-output" type="button">Browse…</button>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button class="btn" id="btn-scan" type="button">Scan Trips →</button>
+      </div>
+      <div class="status-line" id="scan-status"></div>
+    </section>
+
+    <!-- STEP 2: Review & Edit Itinerary -->
+    <section class="panel hidden" id="step-2">
+      <h2>2. Review & Refine Stops</h2>
+      <div class="status-line" id="summary-line"></div>
+      <table class="stops-table">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Dates</th>
+            <th>Location Name</th>
+            <th>Transit</th>
+            <th>Photo</th>
+            <th>Remove</th>
+          </tr>
+        </thead>
+        <tbody id="stops-body"></tbody>
+      </table>
+      <div class="actions">
+        <button class="btn" id="btn-render" type="button">Generate Video →</button>
+      </div>
+    </section>
+
+    <!-- STEP 3: Render Progress & Download -->
+    <section class="panel hidden" id="step-3">
+      <h2>3. Render & Export</h2>
+      <div class="status-line" id="render-status">Queued…</div>
+      <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+      <div id="result-area" class="hidden">
+        <video id="video-preview" controls playsinline></video>
+        <div class="actions">
+          <a class="btn btn-green" id="btn-download" download>Download MP4</a>
+          <button class="btn btn-ghost hidden" id="btn-open-folder" type="button">Show in Folder</button>
+          <button class="btn btn-ghost hidden" id="btn-upload-immich" type="button">Save Copy to My Immich</button>
+        </div>
+        <div class="status-line" id="export-status"></div>
+      </div>
+    </section>
+  </div>
+
+<script>
+const state = {
+  source: "local",
+  sessionId: null,
+  jobId: null,
+  tripData: null,
+  homeBase: null,
+  desktopMode: false,
+  exportedPath: null,
+};
+
+async function init() {
+  const res = await fetch("/api/capabilities");
+  const caps = await res.json();
+  state.desktopMode = Boolean(caps.desktop_mode);
+  document.getElementById("mode-badge").textContent = state.desktopMode
+    ? `DESKTOP · v${caps.version}`
+    : (caps.nvenc_available ? `GPU WEB · v${caps.version}` : `WEB · v${caps.version}`);
+  if (caps.default_immich_url) {
+    document.getElementById("immich-url").value = caps.default_immich_url;
+  }
+  if (state.desktopMode) {
+    document.getElementById("btn-pick-input").classList.remove("hidden");
+    document.getElementById("output-dir-row").classList.remove("hidden");
+    document.getElementById("output-dir").value = caps.default_output_dir || "";
+  }
+}
+
+document.querySelectorAll(".tab").forEach((btn) => {
+  btn.onclick = () => {
+    document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.source = btn.dataset.source;
+    document.getElementById("src-local").classList.toggle("hidden", state.source !== "local");
+    document.getElementById("src-immich").classList.toggle("hidden", state.source !== "immich");
+  };
+});
+
+document.getElementById("year").oninput = (e) => {
+  const t = document.getElementById("title");
+  if (/^\d{4}\s+Travel Recap$/i.test(t.value.trim())) {
+    t.value = `${e.target.value} Travel Recap`;
+  }
+};
+
+// Native pywebview folder pickers when running as Desktop app
+document.getElementById("btn-pick-input").onclick = async () => {
+  if (window.pywebview && window.pywebview.api) {
+    const dir = await window.pywebview.api.pick_input_folder();
+    if (dir) document.getElementById("local-folder").value = dir;
+  }
+};
+document.getElementById("btn-pick-output").onclick = async () => {
+  if (window.pywebview && window.pywebview.api) {
+    const dir = await window.pywebview.api.pick_output_folder();
+    if (dir) document.getElementById("output-dir").value = dir;
+  }
+};
+document.getElementById("btn-open-folder").onclick = async () => {
+  if (window.pywebview && window.pywebview.api && state.exportedPath) {
+    await window.pywebview.api.open_output_folder(state.exportedPath);
+  }
+};
+
+// Offline GeoNames city autocomplete for Home Base
+let cityTimer = null;
+document.getElementById("home-city").oninput = (e) => {
+  state.homeBase = null;
+  clearTimeout(cityTimer);
+  const q = e.target.value.trim();
+  const list = document.getElementById("city-list");
+  if (q.length < 2) { list.classList.add("hidden"); return; }
+  cityTimer = setTimeout(async () => {
+    const res = await fetch(`/api/cities?q=${encodeURIComponent(q)}`);
+    const data = await res.json();
+    list.innerHTML = "";
+    for (const c of (data.cities || [])) {
+      const d = document.createElement("div");
+      d.textContent = c.label;
+      d.onclick = () => {
+        document.getElementById("home-city").value = c.label;
+        state.homeBase = c;
+        list.classList.add("hidden");
+      };
+      list.appendChild(d);
+    }
+    list.classList.toggle("hidden", !list.children.length);
+  }, 180);
+};
+
+// Immich Login
+document.getElementById("btn-immich-login").onclick = async () => {
+  const statusEl = document.getElementById("immich-status");
+  statusEl.className = "status-line";
+  statusEl.textContent = "Connecting…";
+  const res = await fetch("/api/auth/immich", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      immich_url: document.getElementById("immich-url").value,
+      email: document.getElementById("immich-email").value || null,
+      password: document.getElementById("immich-password").value || null,
+      api_key: document.getElementById("immich-apikey").value || null,
+    }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    statusEl.className = "status-line err";
+    statusEl.textContent = data.detail || "Connection failed.";
+    return;
+  }
+  state.sessionId = data.session_id;
+  statusEl.className = "status-line ok";
+  statusEl.textContent = `Connected as ${data.user_name}` + (data.scoped_key ? " (least-privilege temporary key)" : "");
+};
+
+// Step 1 -> Scan Trips
+document.getElementById("btn-scan").onclick = async () => {
+  const btn = document.getElementById("btn-scan");
+  const statusEl = document.getElementById("scan-status");
+  btn.disabled = true;
+  statusEl.className = "status-line";
+  statusEl.textContent = "Scanning photos & clustering trips…";
+  try {
+    const body = {
+      source: state.source,
+      local_folder: document.getElementById("local-folder").value.trim() || null,
+      session_id: state.sessionId,
+      year: parseInt(document.getElementById("year").value, 10),
+      title: document.getElementById("title").value.trim(),
+      subtitle: document.getElementById("subtitle").value.trim(),
+      theme: document.getElementById("theme").value,
+      units: document.getElementById("units").value,
+      show_photos: document.getElementById("show-photos").value === "true",
+      auto_detect_home_base: !state.homeBase,
+      home_base_name: state.homeBase ? state.homeBase.label : null,
+      home_base_lat: state.homeBase ? state.homeBase.lat : null,
+      home_base_lon: state.homeBase ? state.homeBase.lon : null,
+    };
+    const res = await fetch("/api/scan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Scan failed");
+    state.jobId = data.job_id;
+    state.tripData = data.trip_data;
+    renderStopsTable(state.tripData);
+    document.getElementById("step-2").classList.remove("hidden");
+    statusEl.className = "status-line ok";
+    statusEl.textContent = `Found ${(state.tripData.stops || []).length} stops.`;
+  } catch (err) {
+    statusEl.className = "status-line err";
+    statusEl.textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+function renderStopsTable(tripData) {
+  const sum = tripData.summary || {};
+  const units = tripData.units || "km";
+  const factor = units === "mi" ? 0.621371192 : 1;
+  const distDisp = Math.round((sum.total_km || 0) * factor).toLocaleString("en-US");
+  const trainsTxt = sum.total_trains ? ` · ${sum.total_trains} trains` : "";
+  document.getElementById("summary-line").textContent =
+    `${distDisp} ${units} · ${sum.total_flights || 0} flights · ${sum.total_drives || 0} roadtrips${trainsTxt} · ${sum.unique_cities || 0} cities`;
+
+  const tbody = document.getElementById("stops-body");
+  tbody.innerHTML = "";
+  for (const s of (tripData.stops || [])) {
+    const tr = document.createElement("tr");
+    tr.dataset.idx = s.index;
+    const thumbFile = s.hero_photo_path ? s.hero_photo_path.split("/").pop() : "";
+    const thumbHtml = thumbFile
+      ? `<img class="thumb" src="/api/jobs/${state.jobId}/photos/${thumbFile}" />`
+      : `<span style="color:var(--muted);font-size:12px;">None</span>`;
+    const modeHtml = s.index === 0
+      ? `<span style="color:var(--muted)">Start</span>`
+      : `<select class="edit-mode">
+           <option value="flight" ${s.transport_mode === "flight" ? "selected" : ""}>Flight</option>
+           <option value="drive" ${s.transport_mode === "drive" ? "selected" : ""}>Roadtrip</option>
+           <option value="train" ${s.transport_mode === "train" ? "selected" : ""}>Train</option>
+         </select>`;
+    tr.innerHTML = `
+      <td>${s.index + 1}</td>
+      <td style="white-space:nowrap;color:var(--muted)">${s.start_date.slice(0, 10)}</td>
+      <td><input class="edit-label" value="${s.label.replace(/"/g, '&quot;')}" /></td>
+      <td>${modeHtml}</td>
+      <td><div class="row">${thumbHtml}<input type="checkbox" class="edit-photo" style="width:auto" ${!s.skip_photo ? "checked" : ""} title="Show photo card" /></div></td>
+      <td><input type="checkbox" class="edit-del" style="width:auto" title="Remove stop" /></td>
+    `;
+    tbody.appendChild(tr);
+  }
+}
+
+// Step 2 -> Save edits & Start Render
+document.getElementById("btn-render").onclick = async () => {
+  const btn = document.getElementById("btn-render");
+  btn.disabled = true;
+  const rows = [...document.querySelectorAll("#stops-body tr")];
+  const edits = rows.map((tr) => ({
+    index: parseInt(tr.dataset.idx, 10),
+    label: tr.querySelector(".edit-label").value,
+    transport_mode: tr.querySelector(".edit-mode") ? tr.querySelector(".edit-mode").value : null,
+    skip_photo: !tr.querySelector(".edit-photo").checked,
+    deleted: tr.querySelector(".edit-del").checked,
+  }));
+
+  await fetch(`/api/jobs/${state.jobId}/itinerary`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: document.getElementById("title").value.trim(),
+      subtitle: document.getElementById("subtitle").value.trim(),
+      units: document.getElementById("units").value,
+      theme: document.getElementById("theme").value,
+      show_photos: document.getElementById("show-photos").value === "true",
+      stops: edits,
+    }),
+  });
+
+  const renderRes = await fetch(`/api/jobs/${state.jobId}/render`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      theme: document.getElementById("theme").value,
+      units: document.getElementById("units").value,
+      show_photos: document.getElementById("show-photos").value === "true",
+      resolution: document.getElementById("resolution").value,
+      fps: 60,
+      duration_sec: parseFloat(document.getElementById("duration").value),
+      output_dir: state.desktopMode ? (document.getElementById("output-dir").value.trim() || null) : null,
+    }),
+  });
+  if (!renderRes.ok) {
+    btn.disabled = false;
+    return;
+  }
+
+  document.getElementById("step-3").classList.remove("hidden");
+  document.getElementById("result-area").classList.add("hidden");
+  const ev = new EventSource(`/api/jobs/${state.jobId}/events`);
+  ev.onmessage = (e) => {
+    const j = JSON.parse(e.data);
+    document.getElementById("render-status").textContent = j.message || j.status;
+    document.getElementById("progress-fill").style.width = `${Math.round((j.progress || 0) * 100)}%`;
+    if (j.status === "done") {
+      ev.close();
+      btn.disabled = false;
+      state.exportedPath = j.exported_path;
+      document.getElementById("result-area").classList.remove("hidden");
+      document.getElementById("video-preview").src = `/api/jobs/${state.jobId}/preview`;
+      const dl = document.getElementById("btn-download");
+      dl.href = `/api/jobs/${state.jobId}/download`;
+      dl.download = j.video_name || "travel-recap.mp4";
+      if (state.desktopMode && j.exported_path) {
+        document.getElementById("btn-open-folder").classList.remove("hidden");
+        document.getElementById("export-status").className = "status-line ok";
+        document.getElementById("export-status").textContent = `Saved to ${j.exported_path}`;
+      }
+      if (state.source === "immich" && state.sessionId) {
+        document.getElementById("btn-upload-immich").classList.remove("hidden");
+      }
+    } else if (j.status === "error") {
+      ev.close();
+      btn.disabled = false;
+      document.getElementById("render-status").className = "status-line err";
+    }
+  };
+};
+
+document.getElementById("btn-upload-immich").onclick = async () => {
+  const el = document.getElementById("export-status");
+  el.className = "status-line";
+  el.textContent = "Uploading to your Immich library…";
+  const res = await fetch(`/api/jobs/${state.jobId}/upload-immich`, { method: "POST" });
+  const data = await res.json();
+  if (res.ok) {
+    el.className = "status-line ok";
+    el.textContent = `Saved to Immich (asset ${data.asset_id}).`;
+  } else {
+    el.className = "status-line err";
+    el.textContent = data.detail || "Upload failed.";
+  }
+};
+
+init();
+</script>
+</body>
+</html>

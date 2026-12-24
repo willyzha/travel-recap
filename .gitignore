@@ -1,0 +1,25 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+
+# Python & build artifacts
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+*.spec
+
+# Personal photo libraries, itineraries, caches & rendered media
+data/*
+!data/.gitkeep
+assets/photos/*
+!assets/photos/.gitkeep
+assets/candidates/
+output/*
+!output/.gitkeep
+web/work/

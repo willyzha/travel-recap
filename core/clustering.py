@@ -1,0 +1,1702 @@
+"""Stage 1: Provider-agnostic trip clustering, offline GeoNames geocoding, HSR/road routing & photo shortlisting."""
+
+from __future__ import annotations
+
+import json
+import math
+import shutil
+import subprocess
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+import geonamescache
+import numpy as np
+import requests
+import reverse_geocoder as rg
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+from scipy.spatial import cKDTree
+
+from core.config import CORE_DIR, Config, HomeBase
+from core.models import (
+    EARTH_RADIUS_KM,
+    PhotoPoint,
+    RawCluster,
+    format_distance,
+    haversine_km,
+    parse_iso_timestamp,
+)
+from core.providers.base import PhotoProvider
+from core.providers.demo import DemoProvider
+from core.providers.immich import ImmichClient, ImmichProvider
+from core.providers.local_folder import LocalFolderProvider
+
+US_STATE_ABBR: Dict[str, str] = {
+    "Alabama": "AL", "Alaska": "AK", "Arizona": "AZ", "Arkansas": "AR", "California": "CA",
+    "Colorado": "CO", "Connecticut": "CT", "Delaware": "DE", "Florida": "FL", "Georgia": "GA",
+    "Hawaii": "HI", "Idaho": "ID", "Illinois": "IL", "Indiana": "IN", "Iowa": "IA",
+    "Kansas": "KS", "Kentucky": "KY", "Louisiana": "LA", "Maine": "ME", "Maryland": "MD",
+    "Massachusetts": "MA", "Michigan": "MI", "Minnesota": "MN", "Mississippi": "MS", "Missouri": "MO",
+    "Montana": "MT", "Nebraska": "NE", "Nevada": "NV", "New Hampshire": "NH", "New Jersey": "NJ",
+    "New Mexico": "NM", "New York": "NY", "North Carolina": "NC", "North Dakota": "ND", "Ohio": "OH",
+    "Oklahoma": "OK", "Oregon": "OR", "Pennsylvania": "PA", "Rhode Island": "RI", "South Carolina": "SC",
+    "South Dakota": "SD", "Tennessee": "TN", "Texas": "TX", "Utah": "UT", "Vermont": "VT",
+    "Virginia": "VA", "Washington": "WA", "West Virginia": "WV", "Wisconsin": "WI", "Wyoming": "WY",
+    "District of Columbia": "DC",
+}
+
+CA_PROVINCE_ABBR: Dict[str, str] = {
+    "Alberta": "AB", "British Columbia": "BC", "Manitoba": "MB", "New Brunswick": "NB",
+    "Newfoundland and Labrador": "NL", "Nova Scotia": "NS", "Ontario": "ON",
+    "Prince Edward Island": "PE", "Quebec": "QC", "Saskatchewan": "SK",
+    "Northwest Territories": "NT", "Nunavut": "NU", "Yukon": "YT",
+}
+
+COUNTRY_DISPLAY_OVERRIDES: Dict[str, str] = {
+    "GB": "UK",
+    "KR": "South Korea",
+    "AE": "UAE",
+    "CZ": "Czechia",
+}
+
+_GEO_INDEX: Optional[Dict[str, Any]] = None
+
+
+def _to_unit_xyz(lat: float, lon: float) -> Tuple[float, float, float]:
+    phi = math.radians(lat)
+    lam = math.radians(lon)
+    cp = math.cos(phi)
+    return (cp * math.cos(lam), cp * math.sin(lam), math.sin(phi))
+
+
+def _get_geo_index() -> Dict[str, Any]:
+    global _GEO_INDEX
+    if _GEO_INDEX is None:
+        gc = geonamescache.GeonamesCache(min_city_population=5000)
+        cities = list(gc.get_cities().values())
+        xyz = np.array([_to_unit_xyz(c["latitude"], c["longitude"]) for c in cities], dtype=np.float64)
+        _GEO_INDEX = {
+            "cities": cities,
+            "xyz": xyz,
+            "tree": cKDTree(xyz),
+            "countries": gc.get_countries(),
+            "us_states": gc.get_us_states(),
+        }
+    return _GEO_INDEX
+
+
+def _country_label(cc: str) -> str:
+    cc_u = cc.upper()
+    if cc_u in COUNTRY_DISPLAY_OVERRIDES:
+        return COUNTRY_DISPLAY_OVERRIDES[cc_u]
+    countries = _get_geo_index()["countries"]
+    info = countries.get(cc_u)
+    if info and info.get("name"):
+        return str(info["name"])
+    return cc_u
+
+
+def _lookup_major_city_offline(lat: float, lon: float) -> Optional[Dict[str, Any]]:
+    """Find the most recognizable nearby city offline using GeoNames population-gravity scoring."""
+    idx = _get_geo_index()
+    cities = idx["cities"]
+    xyz = idx["xyz"]
+    tree: cKDTree = idx["tree"]
+
+    pt = np.array(_to_unit_xyz(lat, lon), dtype=np.float64)
+    chord = 2.0 * math.sin((45.0 / EARTH_RADIUS_KM) / 2.0)
+    cand_idxs = tree.query_ball_point(pt, chord)
+
+    best_city: Optional[Dict[str, Any]] = None
+    best_score = -1.0
+    for i in cand_idxs:
+        c = cities[i]
+        pop = int(c.get("population") or 0)
+        if pop < 5000:
+            continue
+        dot = max(-1.0, min(1.0, float(np.dot(pt, xyz[i]))))
+        d_km = EARTH_RADIUS_KM * math.acos(dot)
+        max_pull_km = min(42.0, max(8.0, 8.0 + 10.0 * math.log10(max(5000, pop) / 5000.0)))
+        if d_km > max_pull_km:
+            continue
+        score = (pop ** 0.75) / ((d_km + 4.0) ** 1.6)
+        if score > best_score:
+            best_score = score
+            best_city = c
+
+    return best_city
+
+
+def search_cities_offline(query: str, limit: int = 8) -> List[Dict[str, Any]]:
+    """Fast offline GeoNames city search for Web/Desktop home-base autocomplete."""
+    q = query.strip().lower()
+    if len(q) < 2:
+        return []
+    matches: List[Tuple[int, Dict[str, Any]]] = []
+    for c in _get_geo_index()["cities"]:
+        name = str(c.get("name") or "")
+        if q not in name.lower():
+            continue
+        cc = str(c.get("countrycode") or "").upper()
+        adm1 = str(c.get("admin1code") or "").strip()
+        if cc == "US" and adm1:
+            label = f"{name}, {adm1}"
+        elif cc == "CA":
+            label = f"{name}, Canada"
+        else:
+            label = f"{name}, {_country_label(cc)}"
+        pop = int(c.get("population") or 0)
+        # Prefer prefix matches
+        rank = pop + (50_000_000 if name.lower().startswith(q) else 0)
+        matches.append(
+            (
+                rank,
+                {
+                    "label": label,
+                    "lat": round(float(c["latitude"]), 4),
+                    "lon": round(float(c["longitude"]), 4),
+                    "population": pop,
+                },
+            )
+        )
+    matches.sort(key=lambda x: x[0], reverse=True)
+    seen = set()
+    out: List[Dict[str, Any]] = []
+    for _, item in matches:
+        if item["label"] not in seen:
+            seen.add(item["label"])
+            out.append(item)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def detect_primary_home_base(points: Sequence[PhotoPoint], radius_km: float = 35.0) -> Optional[HomeBase]:
+    """Automatically detect a user's primary home base from their GPS photo history.
+
+    Scores coarse ~40 km spatial buckets by number of distinct calendar months present
+    (dominant signal for where someone actually lives) plus log photo count.
+    """
+    if not points:
+        return None
+
+    buckets: Dict[Tuple[int, int], List[PhotoPoint]] = defaultdict(list)
+    for pt in points:
+        # ~0.36 deg grid ≈ ~40 km cells
+        key = (int(round(pt.lat / 0.36)), int(round(pt.lon / 0.36)))
+        buckets[key].append(pt)
+
+    best_pts: Optional[List[PhotoPoint]] = None
+    best_score = -1.0
+    for b_pts in buckets.values():
+        months = len({(p.timestamp.year, p.timestamp.month) for p in b_pts})
+        days = len({p.timestamp.date() for p in b_pts})
+        score = months * 100.0 + days * 5.0 + math.log1p(len(b_pts)) * 10.0
+        if score > best_score:
+            best_score = score
+            best_pts = b_pts
+
+    if not best_pts:
+        return None
+
+    lat = sum(p.lat for p in best_pts) / len(best_pts)
+    lon = sum(p.lon for p in best_pts) / len(best_pts)
+    major = _lookup_major_city_offline(lat, lon)
+    if major is not None:
+        city = str(major["name"]).strip()
+        cc = str(major.get("countrycode") or "").upper()
+        adm1 = str(major.get("admin1code") or "").strip()
+        if cc == "US" and adm1:
+            label = f"{city}, {adm1}"
+        elif cc == "CA":
+            label = f"{city}, Canada"
+        else:
+            label = f"{city}, {_country_label(cc)}"
+        return HomeBase(
+            name=label,
+            lat=round(float(major["latitude"]), 4),
+            lon=round(float(major["longitude"]), 4),
+            radius_km=radius_km,
+        )
+
+    res = rg.search([(lat, lon)], mode=1)[0]
+    city = str(res.get("name") or "Home").strip()
+    cc = str(res.get("cc") or "").upper()
+    admin1 = str(res.get("admin1") or "").strip()
+    if cc == "US":
+        st = US_STATE_ABBR.get(admin1, admin1)
+        label = f"{city}, {st}" if st else city
+    elif cc == "CA":
+        pr = CA_PROVINCE_ABBR.get(admin1, admin1)
+        label = f"{city}, {pr}, Canada" if pr else f"{city}, Canada"
+    else:
+        label = f"{city}, {_country_label(cc)}" if cc else city
+    return HomeBase(name=label, lat=round(lat, 4), lon=round(lon, 4), radius_km=radius_km)
+
+
+def match_home_base(
+    lat: float, lon: float, home_bases: Sequence[HomeBase]
+) -> Tuple[Optional[int], Optional[HomeBase]]:
+    """Return the closest matching HomeBase index and object if within radius_km."""
+    best_idx: Optional[int] = None
+    best_dist = float("inf")
+    for idx, hb in enumerate(home_bases):
+        dist = haversine_km(lat, lon, hb.lat, hb.lon)
+        if dist <= hb.radius_km and dist < best_dist:
+            best_dist = dist
+            best_idx = idx
+    if best_idx is None:
+        return None, None
+    return best_idx, home_bases[best_idx]
+
+
+def _merge_adjacent_clusters(
+    clusters: Sequence[RawCluster],
+    cluster_distance_km: float,
+    max_delta_sec: float,
+) -> List[RawCluster]:
+    merged: List[RawCluster] = []
+    for cluster in clusters:
+        if not merged:
+            merged.append(RawCluster(list(cluster.points), cluster.home_base_idx, cluster.home_base))
+            continue
+
+        prev = merged[-1]
+        if prev.home_base_idx is not None and prev.home_base_idx == cluster.home_base_idx:
+            prev.points.extend(cluster.points)
+            continue
+
+        if prev.home_base_idx is None and cluster.home_base_idx is None:
+            p_lat, p_lon = prev.centroid
+            c_lat, c_lon = cluster.centroid
+            dist_km = haversine_km(p_lat, p_lon, c_lat, c_lon)
+            dt_sec = (cluster.start_time - prev.end_time).total_seconds()
+            if dist_km <= cluster_distance_km and dt_sec <= max_delta_sec:
+                prev.points.extend(cluster.points)
+                continue
+
+        merged.append(RawCluster(list(cluster.points), cluster.home_base_idx, cluster.home_base))
+    return merged
+
+
+def cluster_points(
+    points: Sequence[PhotoPoint],
+    home_bases: Sequence[HomeBase],
+    cluster_distance_km: float = 30.0,
+    cluster_time_hours: float = 48.0,
+    min_cluster_photos: int = 3,
+    min_trip_distance_km: float = 0.0,
+    start_from_home_base: bool = False,
+) -> List[RawCluster]:
+    """Sort points chronologically, collapse home-base stays, cluster away trips, and drop noise."""
+    sorted_pts = sorted(points, key=lambda p: (p.timestamp, p.id))
+    if not sorted_pts:
+        return []
+
+    max_delta_sec = cluster_time_hours * 3600.0
+    raw_clusters: List[RawCluster] = []
+
+    for pt in sorted_pts:
+        hb_idx, hb = match_home_base(pt.lat, pt.lon, home_bases)
+
+        if hb_idx is not None:
+            if raw_clusters and raw_clusters[-1].home_base_idx == hb_idx:
+                raw_clusters[-1].points.append(pt)
+            else:
+                raw_clusters.append(RawCluster(points=[pt], home_base_idx=hb_idx, home_base=hb))
+            continue
+
+        if raw_clusters and raw_clusters[-1].home_base_idx is None:
+            curr = raw_clusters[-1]
+            c_lat, c_lon = curr.centroid
+            dist_km = haversine_km(pt.lat, pt.lon, c_lat, c_lon)
+            dt_sec = (pt.timestamp - curr.end_time).total_seconds()
+            if dist_km <= cluster_distance_km and dt_sec <= max_delta_sec:
+                curr.points.append(pt)
+                continue
+
+        raw_clusters.append(RawCluster(points=[pt], home_base_idx=None, home_base=None))
+
+    filtered: List[RawCluster] = [
+        c for c in raw_clusters if c.home_base_idx is not None or len(c.points) >= min_cluster_photos
+    ]
+    merged = _merge_adjacent_clusters(filtered, cluster_distance_km, max_delta_sec)
+
+    if min_trip_distance_km > 0.0 and home_bases:
+        long_trips: List[RawCluster] = []
+        for c in merged:
+            if c.home_base_idx is not None:
+                long_trips.append(c)
+                continue
+            lat, lon = c.centroid
+            nearest_hb_km = min(haversine_km(lat, lon, hb.lat, hb.lon) for hb in home_bases)
+            if nearest_hb_km >= min_trip_distance_km:
+                long_trips.append(c)
+        merged = _merge_adjacent_clusters(long_trips, cluster_distance_km, max_delta_sec)
+
+    if start_from_home_base:
+        first_hb = next((i for i, c in enumerate(merged) if c.home_base_idx is not None), None)
+        if first_hb is not None and first_hb > 0:
+            merged = merged[first_hb:]
+
+    return merged
+
+
+def select_hero_photo(cluster: RawCluster) -> PhotoPoint:
+    images = [p for p in cluster.points if p.asset_type != "VIDEO"] or cluster.points
+    favorites = [p for p in images if p.is_favorite]
+    if favorites:
+        return favorites[len(favorites) // 2]
+    return images[len(images) // 2]
+
+
+def _detect_high_speed_rail(
+    all_points: Sequence[PhotoPoint],
+    start_time: datetime,
+    end_time: datetime,
+    start_anchor: Optional[PhotoPoint],
+    end_anchor: Optional[PhotoPoint],
+    lat1: float,
+    lon1: float,
+    lat2: float,
+    lon2: float,
+    direct_km: float,
+) -> Tuple[bool, List[Tuple[float, float]]]:
+    """Detect high-speed rail legs offline from intermediate GPS corridor kinematics (145-380 km/h)."""
+    if direct_km < 150.0 or direct_km > 2500.0:
+        return False, []
+
+    corridor_pts: List[PhotoPoint] = []
+    for pt in all_points:
+        if pt.timestamp <= start_time or pt.timestamp >= end_time:
+            continue
+        d1 = haversine_km(lat1, lon1, pt.lat, pt.lon)
+        d2 = haversine_km(pt.lat, pt.lon, lat2, lon2)
+        if d1 < 40.0 or d2 < 40.0:
+            continue
+        if (d1 + d2) / max(1.0, direct_km) <= 1.25:
+            corridor_pts.append(pt)
+
+    if not corridor_pts:
+        return False, []
+
+    chain: List[PhotoPoint] = []
+    if start_anchor is not None:
+        chain.append(start_anchor)
+    chain.extend(corridor_pts)
+    if end_anchor is not None:
+        chain.append(end_anchor)
+
+    hsr_hits = 0
+    for a, b in zip(chain, chain[1:]):
+        seg_d = haversine_km(a.lat, a.lon, b.lat, b.lon)
+        dt_h = (b.timestamp - a.timestamp).total_seconds() / 3600.0
+        if seg_d < 80.0 or dt_h < 0.25:
+            continue
+        spd = seg_d / dt_h
+        if spd > 420.0:
+            return False, []
+        if 145.0 <= spd <= 380.0:
+            hsr_hits += 1
+
+    if hsr_hits == 0:
+        return False, []
+
+    waypoints: List[Tuple[float, float]] = []
+    for pt in corridor_pts:
+        if not waypoints or haversine_km(waypoints[-1][1], waypoints[-1][0], pt.lat, pt.lon) >= 45.0:
+            waypoints.append((round(pt.lon, 5), round(pt.lat, 5)))
+    return True, waypoints[:6]
+
+
+def _smooth_rail_polyline(coords: List[List[float]], passes: int = 2) -> List[List[float]]:
+    pts = coords
+    for _ in range(passes):
+        if len(pts) < 3:
+            break
+        nxt: List[List[float]] = [pts[0]]
+        for i in range(len(pts) - 1):
+            p0, p1 = pts[i], pts[i + 1]
+            q = [round(0.75 * p0[0] + 0.25 * p1[0], 5), round(0.75 * p0[1] + 0.25 * p1[1], 5)]
+            r = [round(0.25 * p0[0] + 0.75 * p1[0], 5), round(0.25 * p0[1] + 0.75 * p1[1], 5)]
+            nxt.append(q)
+            nxt.append(r)
+        nxt.append(pts[-1])
+        pts = nxt
+    max_pts = 180
+    if len(pts) > max_pts:
+        step = (len(pts) - 1) / (max_pts - 1)
+        sampled = [pts[int(round(i * step))] for i in range(max_pts)]
+        sampled[-1] = pts[-1]
+        pts = sampled
+    return pts
+
+
+def _find_corridor_waypoints(
+    all_points: Sequence[PhotoPoint],
+    start_time: datetime,
+    end_time: datetime,
+    lat1: float,
+    lon1: float,
+    lat2: float,
+    lon2: float,
+    direct_km: float,
+) -> List[Tuple[float, float]]:
+    if direct_km < 80.0:
+        return []
+    min_end_km = max(90.0, direct_km * 0.15)
+    waypoints: List[Tuple[float, float]] = []
+    for pt in all_points:
+        if pt.timestamp <= start_time or pt.timestamp >= end_time:
+            continue
+        d1 = haversine_km(lat1, lon1, pt.lat, pt.lon)
+        d2 = haversine_km(pt.lat, pt.lon, lat2, lon2)
+        if d1 < min_end_km or d2 < min_end_km:
+            continue
+        if (d1 + d2) / max(1.0, direct_km) <= 1.25:
+            if not waypoints or haversine_km(waypoints[-1][1], waypoints[-1][0], pt.lat, pt.lon) >= 35.0:
+                waypoints.append((round(pt.lon, 5), round(pt.lat, 5)))
+    if direct_km > 750.0 and len(waypoints) < 2:
+        return []
+    return waypoints[:6]
+
+
+def _looks_like_paper_or_document(img_path: Path) -> bool:
+    try:
+        with Image.open(img_path) as im:
+            im_rgb = im.convert("RGB").resize((120, 90))
+            hsv = im_rgb.convert("HSV")
+            pixels_hsv = list(hsv.getdata())
+            n = len(pixels_hsv) or 1
+            low_sat = sum(1 for _, s, _ in pixels_hsv if s < 28) / n
+            bright_flat = sum(1 for _, s, v in pixels_hsv if s < 32 and v > 175) / n
+            return bright_flat > 0.72 and low_sat > 0.85
+    except Exception:
+        return False
+
+
+def _fetch_osrm_driving_route(
+    start_lonlat: Tuple[float, float],
+    end_lonlat: Tuple[float, float],
+    waypoints: Sequence[Tuple[float, float]] = (),
+    cache: Optional[Dict[str, List[List[float]]]] = None,
+) -> Optional[List[List[float]]]:
+    coords = [start_lonlat, *waypoints, end_lonlat]
+    coord_str = ";".join(f"{lon:.4f},{lat:.4f}" for lon, lat in coords)
+    if cache is not None and coord_str in cache:
+        return cache[coord_str]
+
+    url = f"https://router.project-osrm.org/route/v1/driving/{coord_str}"
+    try:
+        resp = requests.get(
+            url,
+            params={"overview": "simplified", "geometries": "geojson"},
+            timeout=15,
+            headers={"User-Agent": "travel-recap/0.1"},
+        )
+        if resp.status_code != 200:
+            return None
+        payload = resp.json()
+        routes = payload.get("routes") or []
+        if not routes:
+            return None
+        raw_coords = routes[0].get("geometry", {}).get("coordinates") or []
+        if len(raw_coords) < 2:
+            return None
+        max_pts = 180
+        if len(raw_coords) > max_pts:
+            step = (len(raw_coords) - 1) / (max_pts - 1)
+            sampled = [raw_coords[int(round(i * step))] for i in range(max_pts)]
+            sampled[-1] = raw_coords[-1]
+            raw_coords = sampled
+        cleaned = [[round(float(c[0]), 5), round(float(c[1]), 5)] for c in raw_coords]
+        if cache is not None:
+            cache[coord_str] = cleaned
+        return cleaned
+    except Exception:
+        return None
+
+
+def enrich_road_routes(trip_data: Dict[str, Any], config: Config) -> None:
+    """Attach real highway/rail corridor polylines (`route_coords`) to drive and train legs."""
+    if not config.fetch_road_routes:
+        return
+    stops = trip_data.get("stops", [])
+    if len(stops) < 2:
+        return
+
+    cache_path = config.data_dir / ".route_cache.json"
+    route_cache: Dict[str, List[List[float]]] = {}
+    if cache_path.exists():
+        try:
+            route_cache = json.loads(cache_path.read_text(encoding="utf-8"))
+        except Exception:
+            route_cache = {}
+
+    cache_dirty = False
+    drive_count = 0
+    train_count = 0
+    for i in range(1, len(stops)):
+        stop = stops[i]
+        mode = stop.get("transport_mode")
+        if mode not in {"drive", "train"}:
+            stop["route_coords"] = None
+            continue
+        prev = stops[i - 1]
+        waypoints = [tuple(w) for w in (stop.get("corridor_waypoints") or [])]
+        before_len = len(route_cache)
+        coords = _fetch_osrm_driving_route(
+            (prev["lon"], prev["lat"]),
+            (stop["lon"], stop["lat"]),
+            waypoints=waypoints,
+            cache=route_cache,
+        )
+        if len(route_cache) != before_len:
+            cache_dirty = True
+        if coords:
+            if mode == "train":
+                stop["route_coords"] = _smooth_rail_polyline(coords, passes=2)
+                train_count += 1
+            else:
+                stop["route_coords"] = coords
+                drive_count += 1
+        else:
+            fallback = (
+                [[prev["lon"], prev["lat"]], *[list(w) for w in waypoints], [stop["lon"], stop["lat"]]]
+                if waypoints
+                else None
+            )
+            stop["route_coords"] = (
+                _smooth_rail_polyline(fallback, passes=2) if (fallback and mode == "train") else fallback
+            )
+
+    if cache_dirty:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        cache_path.write_text(json.dumps(route_cache), encoding="utf-8")
+    if drive_count or train_count:
+        parts = []
+        if drive_count:
+            parts.append(f"{drive_count} road-trip legs")
+        if train_count:
+            parts.append(f"{train_count} rail legs")
+        print(f"[Stage 1] Attached overland corridor geometry for {' and '.join(parts)}.")
+
+
+def reverse_geocode_clusters(clusters: Sequence[RawCluster]) -> List[Dict[str, str]]:
+    if not clusters:
+        return []
+    coords = [c.centroid for c in clusters]
+    rg_results = rg.search(coords, mode=1)
+    labels: List[Dict[str, str]] = []
+    for cluster, res in zip(clusters, rg_results):
+        cc = str(res.get("cc", "")).upper()
+        city = str(res.get("name", "")).strip() or "Unknown"
+        admin1 = str(res.get("admin1", "")).strip()
+
+        if cluster.home_base is not None:
+            label = cluster.home_base.name
+            parts = [p.strip() for p in label.split(",", 1)]
+            labels.append(
+                {
+                    "label": label,
+                    "city": parts[0],
+                    "region": parts[1] if len(parts) > 1 else admin1,
+                    "country_code": cc or "US",
+                }
+            )
+            continue
+
+        c_lat, c_lon = cluster.centroid
+        major = _lookup_major_city_offline(c_lat, c_lon)
+        if major is not None:
+            city = str(major["name"]).strip()
+            cc = str(major.get("countrycode") or cc).upper()
+            adm1_code = str(major.get("admin1code") or "").strip()
+            if cc == "US" and adm1_code:
+                admin1 = adm1_code
+
+        if cc == "US":
+            state = US_STATE_ABBR.get(admin1, admin1)
+            label = f"{city}, {state}" if state else f"{city}, USA"
+            region = state or "USA"
+        elif cc == "CA":
+            prov = CA_PROVINCE_ABBR.get(admin1, admin1)
+            label = f"{city}, {prov}, Canada" if prov else f"{city}, Canada"
+            region = prov or "Canada"
+        else:
+            country = _country_label(cc)
+            label = f"{city}, {country}" if country else city
+            region = country or admin1
+
+        labels.append({"label": label, "city": city, "region": region, "country_code": cc})
+    return labels
+
+
+def build_trip_data(
+    points: Sequence[PhotoPoint],
+    config: Config,
+    photo_paths: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
+    """Cluster points, reverse geocode stops, detect road/rail trips, compute metadata and stats."""
+    sorted_all = sorted(points, key=lambda p: (p.timestamp, p.id))
+    home_bases = list(config.home_bases)
+    if config.auto_detect_home_base and sorted_all:
+        detected = detect_primary_home_base(sorted_all)
+        if detected is not None:
+            home_bases = [detected]
+
+    clusters = cluster_points(
+        points=sorted_all,
+        home_bases=home_bases,
+        cluster_distance_km=config.cluster_distance_km,
+        cluster_time_hours=config.cluster_time_hours,
+        min_cluster_photos=config.min_cluster_photos,
+        min_trip_distance_km=config.min_trip_distance_km,
+        start_from_home_base=config.start_from_home_base,
+    )
+    geo_labels = reverse_geocode_clusters(clusters)
+
+    stops: List[Dict[str, Any]] = []
+    total_km_exact = 0.0
+
+    for idx, (cluster, geo) in enumerate(zip(clusters, geo_labels)):
+        lat, lon = cluster.centroid
+        is_primary_home = cluster.home_base_idx == 0
+        is_secondary_hub = cluster.home_base_idx is not None and cluster.home_base_idx > 0
+        arrived_from_primary_home = idx > 0 and clusters[idx - 1].home_base_idx == 0
+
+        if is_primary_home:
+            is_home = True
+            skip_photo = bool(config.skip_home_base_photos)
+        elif is_secondary_hub:
+            if arrived_from_primary_home and len(cluster.points) >= config.min_cluster_photos:
+                is_home = False
+                skip_photo = False
+            else:
+                is_home = True
+                skip_photo = bool(config.skip_home_base_photos)
+        else:
+            is_home = False
+            skip_photo = False
+
+        if not config.show_photos:
+            skip_photo = True
+
+        hero = None if skip_photo else select_hero_photo(cluster)
+        corridor_waypoints: List[Tuple[float, float]] = []
+
+        if idx == 0:
+            dist_prev = 0.0
+            transport_mode: Optional[str] = None
+        else:
+            prev_stop = stops[-1]
+            prev_cluster = clusters[idx - 1]
+            dist_prev = round(haversine_km(prev_stop["lat"], prev_stop["lon"], lat, lon), 1)
+            total_km_exact += dist_prev
+            is_hawaii_interisland = (
+                (prev_stop["region"] == "HI" or geo["region"] == "HI") and dist_prev > 60.0
+            )
+            is_hsr = False
+            if not is_hawaii_interisland:
+                is_hsr, rail_waypoints = _detect_high_speed_rail(
+                    sorted_all,
+                    prev_cluster.end_time,
+                    cluster.start_time,
+                    prev_cluster.points[-1] if prev_cluster.points else None,
+                    cluster.points[0] if cluster.points else None,
+                    prev_stop["lat"],
+                    prev_stop["lon"],
+                    lat,
+                    lon,
+                    dist_prev,
+                )
+                if is_hsr:
+                    corridor_waypoints = rail_waypoints
+                elif dist_prev <= 1400.0:
+                    corridor_waypoints = _find_corridor_waypoints(
+                        sorted_all,
+                        prev_cluster.end_time,
+                        cluster.start_time,
+                        prev_stop["lat"],
+                        prev_stop["lon"],
+                        lat,
+                        lon,
+                        dist_prev,
+                    )
+
+            if is_hawaii_interisland:
+                transport_mode = "flight"
+            elif is_hsr:
+                transport_mode = "train"
+            elif corridor_waypoints:
+                transport_mode = "drive"
+            elif dist_prev > config.flight_threshold_km:
+                transport_mode = "flight"
+            else:
+                transport_mode = "drive"
+
+        photo_rel = photo_paths.get(hero.id, "") if (photo_paths and hero) else ""
+        stops.append(
+            {
+                "index": idx,
+                "label": geo["label"],
+                "city": geo["city"],
+                "region": geo["region"],
+                "country_code": geo["country_code"],
+                "lat": round(lat, 5),
+                "lon": round(lon, 5),
+                "start_date": cluster.start_time.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "end_date": cluster.end_time.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "photo_count": len(cluster.points),
+                "is_home_base": is_home,
+                "skip_photo": skip_photo,
+                "hero_photo_id": hero.id if hero else None,
+                "hero_photo_favorite": hero.is_favorite if hero else False,
+                "hero_photo_path": photo_rel,
+                "hero_photo_reason": (
+                    "photos disabled"
+                    if not config.show_photos
+                    else ("home base (skipped)" if skip_photo else "default")
+                ),
+                "hero_candidates": [hero.id] if hero else [],
+                "cluster_asset_ids": [p.id for p in cluster.points],
+                "distance_from_prev_km": dist_prev,
+                "transport_mode": transport_mode,
+                "corridor_waypoints": [list(w) for w in corridor_waypoints],
+                "route_coords": None,
+            }
+        )
+
+    # Out-and-back symmetry pass (high-speed rail & road trips)
+    for i in range(1, len(stops) - 1):
+        prev_s, curr_s, next_s = stops[i - 1], stops[i], stops[i + 1]
+        if prev_s["label"] != next_s["label"] or curr_s["region"] == "HI":
+            continue
+        stay_days = (
+            parse_iso_timestamp(curr_s["end_date"]) - parse_iso_timestamp(curr_s["start_date"])
+        ).total_seconds() / 86400.0
+
+        if (
+            curr_s["distance_from_prev_km"] <= 1800.0
+            and next_s["distance_from_prev_km"] <= 1800.0
+            and stay_days <= 10.0
+        ):
+            if curr_s["transport_mode"] == "train" and next_s["transport_mode"] != "train":
+                next_s["transport_mode"] = "train"
+                if not next_s.get("corridor_waypoints") and curr_s.get("corridor_waypoints"):
+                    next_s["corridor_waypoints"] = list(reversed(curr_s["corridor_waypoints"]))
+            elif next_s["transport_mode"] == "train" and curr_s["transport_mode"] != "train":
+                curr_s["transport_mode"] = "train"
+                if not curr_s.get("corridor_waypoints") and next_s.get("corridor_waypoints"):
+                    curr_s["corridor_waypoints"] = list(reversed(next_s["corridor_waypoints"]))
+
+        if (
+            curr_s["distance_from_prev_km"] <= 800.0
+            and next_s["distance_from_prev_km"] <= 800.0
+            and stay_days <= 7.0
+        ):
+            if curr_s["transport_mode"] == "drive" and next_s["transport_mode"] == "flight":
+                next_s["transport_mode"] = "drive"
+            elif next_s["transport_mode"] == "drive" and curr_s["transport_mode"] == "flight":
+                curr_s["transport_mode"] = "drive"
+
+    return _finalize_trip_dict(
+        title=config.title_text,
+        subtitle=config.subtitle_text,
+        year=config.year,
+        config=config,
+        stops=stops,
+        home_bases=home_bases,
+    )
+
+
+def _finalize_trip_dict(
+    title: str,
+    subtitle: str,
+    year: int,
+    config: Config,
+    stops: List[Dict[str, Any]],
+    home_bases: Sequence[HomeBase],
+) -> Dict[str, Any]:
+    total_km_exact = sum(float(s.get("distance_from_prev_km") or 0.0) for s in stops[1:])
+    total_flights = sum(1 for s in stops if s["transport_mode"] == "flight")
+    total_drives = sum(1 for s in stops if s["transport_mode"] == "drive")
+    total_trains = sum(1 for s in stops if s["transport_mode"] == "train")
+    unique_cities = len({s["label"] for s in stops})
+
+    furthest_stop = {"city": "N/A", "distance_km": 0}
+    if stops:
+        ref_lat = home_bases[0].lat if home_bases else stops[0]["lat"]
+        ref_lon = home_bases[0].lon if home_bases else stops[0]["lon"]
+        best_dist = -1.0
+        best_city = stops[0]["label"]
+        for s in stops:
+            d = haversine_km(ref_lat, ref_lon, s["lat"], s["lon"])
+            if d > best_dist:
+                best_dist = d
+                best_city = s["label"]
+        furthest_stop = {"city": best_city, "distance_km": int(round(best_dist))}
+
+    return {
+        "title": title,
+        "subtitle": subtitle,
+        "year": year,
+        "units": config.units,
+        "show_photos": config.show_photos,
+        "detected_home_base": home_bases[0].name if home_bases else "",
+        "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "summary": {
+            "total_km": int(round(total_km_exact)),
+            "total_flights": total_flights,
+            "total_drives": total_drives,
+            "total_trains": total_trains,
+            "unique_cities": unique_cities,
+            "furthest_stop": furthest_stop,
+        },
+        "stops": stops,
+    }
+
+
+def _is_junk_filename(name: str) -> bool:
+    low = name.lower()
+    return any(tok in low for tok in ("screenshot", "screen_shot", "receipt", "scan_", "document"))
+
+
+def enrich_smart_hero_photos(
+    trip_data: Dict[str, Any],
+    config: Config,
+    provider: PhotoProvider,
+) -> None:
+    """Select highlight photos & build Stage A moment-deduped shortlists (works for Local & Immich)."""
+    stops = trip_data.get("stops", [])
+    photo_stops = [s for s in stops if not s.get("skip_photo") and not s.get("pinned_photo")]
+    if not photo_stops:
+        return
+
+    mode = config.photo_people_mode
+    target_name = config.person_name.strip().lower()
+    target_id = config.person_id.strip()
+
+    print(
+        f"[Stage 1] Selecting highlight photos for {len(photo_stops)} destinations "
+        f"(provider={provider.name}, mode={mode})..."
+    )
+
+    stop_clip_pos: Dict[int, Dict[str, int]] = {}
+    stop_clip_neg_doc: Dict[int, Dict[str, int]] = {}
+    stop_clip_neg_ppl: Dict[int, Dict[str, int]] = {}
+    pool_all_ids: List[str] = []
+
+    for stop in photo_stops:
+        idx = stop["index"]
+        city = stop["city"]
+        cluster_ids = list(stop.get("cluster_asset_ids") or [])
+        cluster_set = set(cluster_ids)
+        if not cluster_ids:
+            continue
+
+        start_dt = parse_iso_timestamp(stop["start_date"]) - timedelta(hours=12)
+        end_dt = parse_iso_timestamp(stop["end_date"]) + timedelta(hours=12)
+        t_after = start_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        t_before = end_dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        if mode == "me":
+            pos_query = f"happy smiling person travel portrait outdoor scenic landmark highlight {city}"
+        elif mode == "no_people":
+            pos_query = f"empty scenic landscape nature mountain ocean architecture landmark skyline view {city}"
+        else:
+            pos_query = f"scenic travel vacation highlight landmark outdoor view skyline nature {city}"
+
+        pos_items = provider.smart_search_ranks(pos_query, t_after, t_before, size=60)
+        pos_rank: Dict[str, int] = {}
+        neg_doc_rank: Dict[str, int] = {}
+        neg_ppl_rank: Dict[str, int] = {}
+
+        if pos_items is not None:
+            for rank, it in enumerate(pos_items):
+                aid = str(it.get("id") or "")
+                if aid in cluster_set and aid not in pos_rank:
+                    pos_rank[aid] = rank + 1
+            neg_doc_items = provider.smart_search_ranks(
+                "document piece of paper receipt printed text page screenshot menu whiteboard invoice form",
+                t_after,
+                t_before,
+                size=30,
+            ) or []
+            for rank, it in enumerate(neg_doc_items):
+                aid = str(it.get("id") or "")
+                if aid in cluster_set and aid not in neg_doc_rank:
+                    neg_doc_rank[aid] = rank + 1
+            if mode == "no_people":
+                neg_ppl_items = provider.smart_search_ranks(
+                    "person people man woman couple tourist skier hiker portrait selfie human standing posing",
+                    t_after,
+                    t_before,
+                    size=80,
+                ) or []
+                for rank, it in enumerate(neg_ppl_items):
+                    aid = str(it.get("id") or "")
+                    if aid in cluster_set and aid not in neg_ppl_rank:
+                        neg_ppl_rank[aid] = rank + 1
+
+        stop_clip_pos[idx] = pos_rank
+        stop_clip_neg_doc[idx] = neg_doc_rank
+        stop_clip_neg_ppl[idx] = neg_ppl_rank
+
+        pool_ids = list(pos_rank.keys())
+        if len(pool_ids) < min(60, len(cluster_ids)):
+            step = max(1, len(cluster_ids) // 50)
+            for aid in cluster_ids[::step]:
+                if aid not in pool_ids:
+                    pool_ids.append(aid)
+                    if len(pool_ids) >= 60:
+                        break
+        if mode == "me" and len(cluster_ids) <= 180:
+            pool_ids = cluster_ids
+        pool_all_ids.extend(pool_ids)
+
+    unique_ids = list(dict.fromkeys(pool_all_ids))
+    meta_map = provider.hydrate_asset_details(unique_ids) if unique_ids else {}
+
+    for stop in photo_stops:
+        idx = stop["index"]
+        cluster_ids = list(stop.get("cluster_asset_ids") or [])
+        if not cluster_ids:
+            continue
+
+        pos_rank = stop_clip_pos.get(idx, {})
+        neg_doc_rank = stop_clip_neg_doc.get(idx, {})
+        neg_ppl_rank = stop_clip_neg_ppl.get(idx, {})
+
+        def _matches_me(m: Dict[str, Any]) -> bool:
+            if target_id and target_id in (m.get("peopleIds") or []):
+                return True
+            if target_name:
+                names_low = [n.lower() for n in (m.get("peopleNames") or [])]
+                return any(target_name in n for n in names_low)
+            return False
+
+        candidates: List[Tuple[str, Dict[str, Any]]] = []
+        for aid in cluster_ids:
+            m = meta_map.get(aid)
+            if not m:
+                continue
+            if m.get("assetType") == "VIDEO":
+                continue
+            if _is_junk_filename(str(m.get("fileName") or "")):
+                continue
+            candidates.append((aid, m))
+
+        if not candidates:
+            candidates = [(aid, meta_map.get(aid, {})) for aid in cluster_ids]
+
+        mode_note = ""
+        if mode == "me":
+            me_only = [(aid, m) for aid, m in candidates if _matches_me(m)]
+            if me_only:
+                candidates = me_only
+                mode_note = f"with {config.person_name}"
+        elif mode == "no_people":
+            known_no_ppl = [
+                (aid, m)
+                for aid, m in candidates
+                if m.get("peopleCount") is not None and int(m.get("peopleCount") or 0) == 0
+            ]
+            if known_no_ppl:
+                ppl_cutoff = max(6, min(28, int(len(known_no_ppl) * 0.55)))
+                truly_empty = [
+                    (aid, m)
+                    for aid, m in known_no_ppl
+                    if (aid not in neg_ppl_rank or neg_ppl_rank[aid] > ppl_cutoff)
+                ]
+                candidates = truly_empty if truly_empty else known_no_ppl
+                mode_note = "no people"
+
+        scored: List[Tuple[float, str, str]] = []
+        for pos_i, (aid, m) in enumerate(candidates):
+            score = 0.0
+            reasons: List[str] = []
+            if m.get("isFavorite"):
+                score += 10.0 if mode == "no_people" else 35.0
+                reasons.append("★ fav")
+            if aid in pos_rank:
+                rk = pos_rank[aid]
+                score += max(4.0, 44.0 - rk * 0.85)
+                reasons.append(f"CLIP #{rk}")
+            if aid in neg_doc_rank and neg_doc_rank[aid] <= 12:
+                score -= (68.0 - neg_doc_rank[aid] * 2.5)
+                reasons.append("doc-penalty")
+            if mode == "no_people" and aid in neg_ppl_rank:
+                score -= max(12.0, 95.0 - neg_ppl_rank[aid] * 1.8)
+            w, h = int(m.get("width") or 0), int(m.get("height") or 0)
+            if w > h and w >= 1200:
+                score += 7.0
+            # Mild center-of-stay preference when no semantic search exists (local folders)
+            if not pos_rank and len(candidates) > 2:
+                mid_dist = abs(pos_i - len(candidates) / 2.0) / max(1.0, len(candidates) / 2.0)
+                score += (1.0 - mid_dist) * 4.0
+            if mode == "any" and _matches_me(m):
+                score += 5.0
+                reasons.append(f"with {config.person_name}")
+            elif mode_note:
+                reasons.append(mode_note)
+            scored.append((score, aid, ", ".join(reasons) or "highlight"))
+
+        scored.sort(key=lambda x: x[0], reverse=True)
+        top_ids = [aid for _, aid, _ in scored[:6]]
+        _, best_id, best_reason = scored[0]
+        best_meta = meta_map.get(best_id, {})
+
+        # Stage A: 5-minute temporal moment deduplication shortlist (up to 15 finalists)
+        cand_map = {aid: m for aid, m in candidates}
+        score_map = {aid: sc for sc, aid, _ in scored}
+        timed_cands: List[Tuple[datetime, str]] = []
+        for aid, m in candidates:
+            ts_raw = m.get("timestamp")
+            if ts_raw:
+                try:
+                    timed_cands.append((parse_iso_timestamp(str(ts_raw)), aid))
+                except ValueError:
+                    pass
+        timed_cands.sort(key=lambda x: x[0])
+
+        bursts: List[List[str]] = []
+        last_ts: Optional[datetime] = None
+        for ts_dt, aid in timed_cands:
+            if not bursts or (last_ts is not None and (ts_dt - last_ts).total_seconds() > 300.0):
+                bursts.append([aid])
+            else:
+                bursts[-1].append(aid)
+            last_ts = ts_dt
+
+        burst_size_by_id: Dict[str, int] = {}
+        moment_reps: List[Tuple[float, str]] = []
+        for b_ids in bursts:
+            b_len = len(b_ids)
+            for aid in b_ids:
+                burst_size_by_id[aid] = b_len
+            b_sorted = sorted(b_ids, key=lambda a: score_map.get(a, -999.0), reverse=True)
+            for pick_i, aid in enumerate(b_sorted[:2]):
+                b_boost = min(8.0, math.log2(max(1, b_len)) * 2.5) - pick_i * 6.0
+                moment_reps.append((score_map.get(aid, 0.0) + b_boost, aid))
+
+        moment_reps.sort(key=lambda x: x[0], reverse=True)
+        shortlist_ids: List[str] = []
+        for _, aid in moment_reps:
+            if aid not in shortlist_ids:
+                shortlist_ids.append(aid)
+            if len(shortlist_ids) >= 15:
+                break
+        for _, aid, _ in scored[:4]:
+            if aid not in shortlist_ids and len(shortlist_ids) < 16:
+                shortlist_ids.append(aid)
+
+        shortlist_entries: List[Dict[str, Any]] = []
+        for aid in shortlist_ids:
+            m = cand_map.get(aid) or meta_map.get(aid) or {}
+            shortlist_entries.append(
+                {
+                    "id": aid,
+                    "immich_people_count": int(m.get("peopleCount") or 0),
+                    "has_me": _matches_me(m),
+                    "is_favorite": bool(m.get("isFavorite", False)),
+                    "burst_size": int(burst_size_by_id.get(aid, 1)),
+                    "immich_clip_rank": pos_rank.get(aid),
+                }
+            )
+
+        stop["hero_photo_id"] = best_id
+        stop["hero_photo_favorite"] = bool(best_meta.get("isFavorite", False))
+        stop["hero_photo_reason"] = best_reason
+        stop["hero_candidates"] = top_ids
+        stop["shortlist_candidates"] = shortlist_entries
+
+
+def rank_shortlist_on_gpu(
+    trip_data: Dict[str, Any],
+    config: Config,
+    provider: PhotoProvider,
+) -> bool:
+    """Stage B: Optional GPU finalist quality ranking (local CUDA or remote gpu-worker via rsync+tsp)."""
+    stops = trip_data.get("stops", [])
+    rank_stops = [
+        s for s in stops if not s.get("skip_photo") and not s.get("pinned_photo") and s.get("shortlist_candidates")
+    ]
+    if not rank_stops:
+        return False
+
+    candidates_dir = config.candidates_dir
+    candidates_dir.mkdir(parents=True, exist_ok=True)
+
+    all_ids: List[str] = []
+    for st in rank_stops:
+        for c in st["shortlist_candidates"]:
+            aid = str(c["id"])
+            if aid not in all_ids:
+                all_ids.append(aid)
+
+    missing = [aid for aid in all_ids if not (candidates_dir / f"{aid}.jpg").exists()]
+    if missing:
+        print(f"[Stage B] Preparing {len(missing)} shortlisted finalist thumbnails for GPU scoring...")
+
+        def _prep(aid: str) -> None:
+            try:
+                provider.export_thumbnail(aid, candidates_dir / f"{aid}.jpg")
+            except Exception:
+                pass
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(_prep, missing))
+
+    manifest_path = config.data_dir / "candidates_manifest.json"
+    scores_path = config.data_dir / "candidate_scores.json"
+    manifest = {
+        "people_mode": config.photo_people_mode,
+        "person_name": config.person_name,
+        "stops": [
+            {"index": st["index"], "label": st["label"], "candidates": st["shortlist_candidates"]}
+            for st in rank_stops
+        ],
+    }
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+    remote_host = config.gpu_worker_host
+    remote_dir = "/work/travel-rewind-2026"
+    remote_py = f"{remote_dir}/.venv/bin/python3"
+    ts_sock = "/work/.tsp.sock"
+
+    print(f"[Stage B] Offloading GPU quality scoring ({len(all_ids)} finalists across {len(rank_stops)} stops) to {remote_host}...")
+    try:
+        subprocess.run(
+            ["ssh", remote_host, f"mkdir -p {remote_dir}/data {remote_dir}/assets/candidates {remote_dir}/models"],
+            check=True,
+        )
+        subprocess.run(["rsync", "-az", str(CORE_DIR / "score_photos_gpu.py"), f"{remote_host}:{remote_dir}/"], check=True)
+        subprocess.run(["rsync", "-az", str(manifest_path), f"{remote_host}:{remote_dir}/data/candidates_manifest.json"], check=True)
+        files_from_txt = "\n".join(f"{aid}.jpg" for aid in all_ids if (candidates_dir / f"{aid}.jpg").exists())
+        subprocess.run(
+            ["rsync", "-az", "--files-from=-", f"{candidates_dir}/", f"{remote_host}:{remote_dir}/assets/candidates/"],
+            input=files_from_txt.encode("utf-8"),
+            check=True,
+        )
+        job_cmd = (
+            f"TS_SOCKET={ts_sock} tsp {remote_py} {remote_dir}/score_photos_gpu.py "
+            f"--manifest {remote_dir}/data/candidates_manifest.json "
+            f"--candidates-dir {remote_dir}/assets/candidates "
+            f"--models-dir {remote_dir}/models "
+            f"--output {remote_dir}/data/candidate_scores.json"
+        )
+        res = subprocess.run(["ssh", remote_host, job_cmd], capture_output=True, text=True, check=True)
+        job_id = res.stdout.strip().splitlines()[-1].strip()
+        subprocess.run(["ssh", remote_host, f"TS_SOCKET={ts_sock} tsp -c {job_id}"], check=True)
+        rc_res = subprocess.run(
+            ["ssh", remote_host, f"TS_SOCKET={ts_sock} tsp -i {job_id} | awk '/Exit status:/ {{print $NF}}'"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        if rc_res.stdout.strip() != "0":
+            raise RuntimeError(f"Remote GPU ranker exited with {rc_res.stdout.strip()}")
+        subprocess.run(["rsync", "-az", f"{remote_host}:{remote_dir}/data/candidate_scores.json", str(scores_path)], check=True)
+    except Exception as exc:
+        print(f"[Stage B] Warning: GPU scoring unavailable ({exc}); keeping Stage A selections.")
+        return False
+
+    scores_doc = json.loads(scores_path.read_text(encoding="utf-8"))
+    by_idx = {int(s["index"]): s for s in (scores_doc.get("stops") or [])}
+
+    for stop in rank_stops:
+        s_res = by_idx.get(int(stop["index"]))
+        if not s_res or not s_res.get("ranked"):
+            continue
+        ranked = s_res["ranked"]
+        winner = ranked[0]
+        w_score = float(winner.get("final_score", 0.0))
+        w_clip_d = float(winner.get("clip_quality_delta", 0.0))
+        w_strict = bool(winner.get("strict_match", True))
+
+        if (config.photo_people_mode == "no_people" and not w_strict) or (w_score < 70.0 and w_clip_d < -0.03):
+            stop["skip_photo"] = True
+            stop["hero_photo_id"] = None
+            stop["hero_photo_path"] = ""
+            stop["hero_photo_favorite"] = False
+            stop["hero_photo_reason"] = f"auto-skipped (low quality: score={w_score:.0f})"
+            stop["hero_candidates"] = []
+            continue
+
+        stop["hero_photo_id"] = winner["id"]
+        stop["hero_photo_favorite"] = bool(winner.get("is_favorite", False))
+        stop["hero_photo_reason"] = winner.get("reason") or "GPU ranked"
+        stop["hero_candidates"] = [r["id"] for r in ranked[:6]]
+
+    return True
+
+
+def download_hero_photos(
+    trip_data: Dict[str, Any],
+    config: Config,
+    provider: PhotoProvider,
+) -> None:
+    """Export 1 hero JPEG thumbnail per destination stop into config.photos_dir."""
+    config.photos_dir.mkdir(parents=True, exist_ok=True)
+    for old in config.photos_dir.glob("*.jpg"):
+        old.unlink(missing_ok=True)
+
+    stops = trip_data.get("stops", [])
+    photo_stops = [s for s in stops if not s.get("skip_photo") and s.get("hero_photo_id")]
+    print(f"[Stage 1] Preparing {len(photo_stops)} destination hero thumbnails...")
+
+    candidates_cache_dir = config.candidates_dir
+    for stop in stops:
+        if stop.get("skip_photo") or not stop.get("hero_photo_id"):
+            stop["hero_photo_path"] = ""
+            continue
+
+        idx = stop["index"]
+        candidates = list(stop.get("hero_candidates") or [stop["hero_photo_id"]])
+        chosen_path = ""
+        chosen_id = stop["hero_photo_id"]
+
+        for cand_idx, cand_id in enumerate(candidates):
+            filename = f"{idx:02d}_{cand_id}.jpg"
+            dest = config.photos_dir / filename
+            cached_cand = candidates_cache_dir / f"{cand_id}.jpg"
+            try:
+                if cached_cand.exists():
+                    shutil.copy2(cached_cand, dest)
+                else:
+                    provider.export_thumbnail(cand_id, dest)
+                if not config.gpu_photo_ranking and cand_idx < len(candidates) - 1 and _looks_like_paper_or_document(dest):
+                    dest.unlink(missing_ok=True)
+                    continue
+                chosen_id = cand_id
+                chosen_path = f"assets/photos/{filename}"
+                break
+            except Exception as exc:
+                print(f"[Stage 1] Warning: failed to export thumbnail for stop #{idx + 1} ({cand_id}): {exc}")
+
+        stop["hero_photo_id"] = chosen_id
+        stop["hero_photo_path"] = chosen_path
+
+
+def generate_hero_contact_sheet(trip_data: Dict[str, Any], config: Config) -> Optional[Path]:
+    stops = [s for s in trip_data.get("stops", []) if s.get("hero_photo_path")]
+    if not stops:
+        return None
+    cols = min(3, len(stops))
+    rows = (len(stops) + cols - 1) // cols
+    cell_w, cell_h, pad = 460, 400, 24
+    sheet = Image.new("RGB", (cols * cell_w + (cols + 1) * pad, rows * cell_h + (rows + 1) * pad), (10, 16, 30))
+    draw = ImageDraw.Draw(sheet)
+    font = ImageFont.load_default()
+    base_root = config.photos_dir.parent.parent
+
+    for i, stop in enumerate(stops):
+        r, c = divmod(i, cols)
+        x = pad + c * (cell_w + pad)
+        y = pad + r * (cell_h + pad)
+        draw.rounded_rectangle([x, y, x + cell_w, y + cell_h], radius=16, fill=(18, 28, 48), outline=(232, 132, 76), width=2)
+        img_path = base_root / stop["hero_photo_path"]
+        if img_path.exists():
+            try:
+                with Image.open(img_path) as im:
+                    im = ImageOps.exif_transpose(im).convert("RGB")
+                    thumb = ImageOps.fit(im, (cell_w - 20, 310), method=Image.Resampling.LANCZOS)
+                    sheet.paste(thumb, (x + 10, y + 10))
+            except Exception:
+                pass
+        label = f"#{stop['index'] + 1} {stop['label']} ({stop['start_date'][:10]})"
+        reason = str(stop.get("hero_photo_reason") or "")[:55]
+        draw.text((x + 14, y + 332), label, fill=(248, 250, 252), font=font)
+        draw.text((x + 14, y + 356), reason, fill=(232, 180, 140), font=font)
+
+    out_path = config.output_dir / "hero_photos_preview.jpg"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out_path, format="JPEG", quality=90)
+    print(f"[Stage 1] Saved hero photo contact sheet to {out_path}")
+    return out_path
+
+
+def format_itinerary_table(trip_data: Dict[str, Any]) -> str:
+    stops = trip_data.get("stops", [])
+    summary = trip_data.get("summary", {})
+    units = str(trip_data.get("units") or "km").lower()
+    _, unit_lbl = format_distance(1.0, units)
+
+    lines: List[str] = []
+    sub = trip_data.get("subtitle", "")
+    header = f"=== {trip_data.get('title', 'Travel Recap')}" + (f" — {sub} ===" if sub else " ===")
+    lines.append("")
+    lines.append(header)
+    lines.append("=" * len(header))
+
+    if not stops:
+        lines.append("No stops detected for this year.")
+        return "\n".join(lines)
+
+    col_fmt = "{:<4} {:<23} {:<26} {:>9} {:<8} {:>6} {:<42}"
+    lines.append(
+        col_fmt.format("#", "Dates", "Location", f"Dist({unit_lbl})", "Mode", "Photos", "Hero Photo / Selection")
+    )
+    lines.append("-" * 124)
+
+    for s in stops:
+        start_d, end_d = s["start_date"][:10], s["end_date"][:10]
+        date_span = start_d if start_d == end_d else f"{start_d}..{end_d}"
+        loc = s["label"] + (" [HOME]" if s.get("is_home_base") else "")
+        d_val, _ = format_distance(float(s["distance_from_prev_km"]), units)
+        dist = "-" if s["index"] == 0 else f"{d_val:.1f}"
+        mode = s["transport_mode"] or "start"
+        if mode == "drive" and s.get("route_coords"):
+            mode = "road"
+        elif mode == "train" and s.get("route_coords"):
+            mode = "rail"
+        if s.get("skip_photo") or not s.get("hero_photo_id"):
+            hero = (
+                "(map-only — photos disabled)"
+                if (not trip_data.get("show_photos", True) and not s.get("is_home_base"))
+                else "(no photo — home waypoint)"
+            )
+        else:
+            short_id = str(s["hero_photo_id"])[:8]
+            reason = s.get("hero_photo_reason") or ""
+            hero = f"{short_id} ({reason})" if reason else short_id
+        lines.append(col_fmt.format(s["index"] + 1, date_span, loc[:26], dist, mode, s["photo_count"], hero[:42]))
+
+    lines.append("-" * 124)
+    furthest = summary.get("furthest_stop", {})
+    tot_disp, _ = format_distance(float(summary.get("total_km", 0)), units)
+    fur_disp, _ = format_distance(float(furthest.get("distance_km", 0)), units)
+    photo_stops_count = sum(1 for s in stops if not s.get("skip_photo") and s.get("hero_photo_id"))
+    trains_part = f"Trains: {summary.get('total_trains', 0)}  |  " if summary.get("total_trains", 0) > 0 else ""
+    lines.append(
+        f"Summary Stats:  Total Distance: {int(round(tot_disp)):,} {unit_lbl}  |  "
+        f"Flights: {summary.get('total_flights', 0)}  |  "
+        f"Roadtrips: {summary.get('total_drives', 0)}  |  "
+        f"{trains_part}"
+        f"Unique Cities: {summary.get('unique_cities', 0)}  |  "
+        f"Photo Stops: {photo_stops_count}  |  "
+        f"Furthest: {furthest.get('city', 'N/A')} ({int(round(fur_disp)):,} {unit_lbl})"
+    )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def upload_video_to_immich(video_path: Path, config: Config) -> Dict[str, Any]:
+    """Opt-in upload of a rendered MP4 clip to Immich via POST /api/assets."""
+    client = ImmichClient(
+        base_url=config.immich_url,
+        api_key=config.immich_api_key,
+        bearer_token=config.immich_bearer_token,
+    )
+    print(f"[Upload] Uploading {video_path.name} ({video_path.stat().st_size / (1024 * 1024):.2f} MB) to {config.immich_url}...")
+    result = client.upload_asset(video_path, year=config.year)
+    print(f"[Upload] Success! Immich asset id={result.get('id', 'unknown')} (status={result.get('status', 'created')})")
+    return result
+
+
+def export_editable_itinerary(trip_data: Dict[str, Any], dest_path: Path) -> Path:
+    editable_stops: List[Dict[str, Any]] = []
+    for s in trip_data.get("stops", []):
+        raw_mode = s.get("transport_mode")
+        if s["index"] == 0:
+            mode = "start"
+        elif raw_mode == "drive":
+            mode = "roadtrip"
+        elif raw_mode == "train":
+            mode = "train"
+        else:
+            mode = raw_mode or "flight"
+
+        entry: Dict[str, Any] = {
+            "label": s["label"],
+            "start_date": s["start_date"][:10],
+            "end_date": s["end_date"][:10],
+            "mode": mode,
+            "show_photo": not bool(s.get("skip_photo")),
+            "lat": s["lat"],
+            "lon": s["lon"],
+        }
+        if not s.get("skip_photo") and s.get("hero_photo_id"):
+            entry["photo_id"] = ""
+        editable_stops.append(entry)
+
+    payload = {
+        "title": trip_data.get("title", "2026 Travel Recap"),
+        "subtitle": trip_data.get("subtitle", ""),
+        "year": trip_data.get("year", 2026),
+        "stops": editable_stops,
+    }
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    dest_path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    print(f"[Stage 1] Exported editable itinerary to {dest_path}")
+    return dest_path
+
+
+def _resolve_stop_coords(
+    label: str, lat: Optional[float], lon: Optional[float], config: Config
+) -> Tuple[float, float, str, str, str]:
+    low = label.strip().lower()
+    if lat is None or lon is None:
+        for hb in config.home_bases:
+            if hb.name.lower() == low or hb.name.split(",")[0].strip().lower() == low.split(",")[0].strip():
+                lat, lon = hb.lat, hb.lon
+                break
+    if lat is None or lon is None:
+        target_city = low.split(",")[0].strip()
+        target_region = low.split(",")[1].strip() if "," in low else ""
+        best_match = None
+        best_pop = -1
+        for c in _get_geo_index()["cities"]:
+            if str(c.get("name", "")).lower() != target_city:
+                continue
+            cc_c = str(c.get("countrycode", "")).upper()
+            adm1_c = str(c.get("admin1code", "")).lower()
+            country_c = _country_label(cc_c).lower()
+            if target_region and target_region not in {adm1_c, cc_c.lower(), country_c}:
+                continue
+            pop = int(c.get("population") or 0)
+            if pop > best_pop:
+                best_pop = pop
+                best_match = c
+        if best_match is not None:
+            lat, lon = float(best_match["latitude"]), float(best_match["longitude"])
+    if lat is None or lon is None:
+        raise ValueError(
+            f"Manual stop '{label}' is missing lat/lon and did not match a known GeoNames city. "
+            "Please add 'lat' and 'lon' fields to that stop."
+        )
+
+    parts = [p.strip() for p in label.split(",")]
+    city = parts[0]
+    region = parts[1] if len(parts) > 1 else ""
+    cc = "US"
+    if len(parts) >= 2:
+        last_low = parts[-1].lower()
+        if last_low == "canada":
+            cc = "CA"
+        elif last_low in {"usa", "united states", "us"} or region.upper() in US_STATE_ABBR.values():
+            cc = "US"
+        else:
+            for code, info in _get_geo_index()["countries"].items():
+                if str(info.get("name", "")).lower() == last_low or _country_label(code).lower() == last_low:
+                    cc = code.upper()
+                    break
+    return float(lat), float(lon), city, region, cc
+
+
+def build_trip_data_from_itinerary(
+    itinerary_path: Path,
+    points: Sequence[PhotoPoint],
+    config: Config,
+    title_override: Optional[str] = None,
+) -> Dict[str, Any]:
+    raw = json.loads(itinerary_path.read_text(encoding="utf-8"))
+    raw_stops = raw.get("stops") or []
+    if not raw_stops:
+        raise ValueError(f"No stops found in {itinerary_path}.")
+
+    sorted_all = sorted(points, key=lambda p: (p.timestamp, p.id))
+    stops: List[Dict[str, Any]] = []
+
+    for idx, item in enumerate(raw_stops):
+        label = str(item["label"]).strip()
+        lat, lon, city, region, cc = _resolve_stop_coords(label, item.get("lat"), item.get("lon"), config)
+        start_str = str(item["start_date"]).strip()
+        end_str = str(item.get("end_date") or start_str).strip()
+        start_dt = parse_iso_timestamp(start_str + ("T00:00:00Z" if "T" not in start_str else ""))
+        end_dt = parse_iso_timestamp(end_str + ("T23:59:59Z" if "T" not in end_str else ""))
+
+        raw_mode = str(item.get("mode") or "").strip().lower()
+        if idx == 0:
+            dist_prev = 0.0
+            transport_mode: Optional[str] = None
+            corridor_waypoints: List[Tuple[float, float]] = []
+        else:
+            prev_stop = stops[-1]
+            dist_prev = round(haversine_km(prev_stop["lat"], prev_stop["lon"], lat, lon), 1)
+            if raw_mode in {"roadtrip", "road", "drive"}:
+                transport_mode = "drive"
+            elif raw_mode in {"train", "rail", "hsr", "high_speed_rail", "bullet_train"}:
+                transport_mode = "train"
+            elif raw_mode == "flight":
+                transport_mode = "flight"
+            else:
+                transport_mode = "flight" if dist_prev > config.flight_threshold_km else "drive"
+
+            corridor_waypoints = []
+            prev_end = parse_iso_timestamp(prev_stop["end_date"])
+            if transport_mode == "drive" and dist_prev <= 1400.0:
+                corridor_waypoints = _find_corridor_waypoints(
+                    sorted_all, prev_end, start_dt, prev_stop["lat"], prev_stop["lon"], lat, lon, dist_prev
+                )
+            elif transport_mode == "train" and dist_prev <= 2500.0:
+                _, rail_wps = _detect_high_speed_rail(
+                    sorted_all, prev_end, start_dt, None, None, prev_stop["lat"], prev_stop["lon"], lat, lon, dist_prev
+                )
+                corridor_waypoints = rail_wps
+
+        win_start = start_dt - timedelta(hours=12)
+        win_end = end_dt + timedelta(hours=12)
+        matched_pts = [
+            p for p in sorted_all
+            if win_start <= p.timestamp <= win_end and haversine_km(lat, lon, p.lat, p.lon) <= 45.0
+        ]
+        if not matched_pts:
+            matched_pts = [
+                p for p in sorted_all
+                if win_start <= p.timestamp <= win_end and haversine_km(lat, lon, p.lat, p.lon) <= 95.0
+            ]
+
+        show_photo = bool(item.get("show_photo", idx > 0)) and config.show_photos
+        pinned_id = str(item.get("photo_id") or "").strip() if config.show_photos else ""
+        skip_photo = not show_photo
+        is_home = bool(
+            config.home_bases
+            and haversine_km(lat, lon, config.home_bases[0].lat, config.home_bases[0].lon) <= config.home_bases[0].radius_km
+        )
+
+        if skip_photo:
+            hero_id, hero_fav, hero_candidates = None, False, []
+            hero_reason = "photos disabled" if not config.show_photos else "skipped"
+        elif pinned_id:
+            hero_id, hero_fav, hero_reason, hero_candidates = pinned_id, True, "pinned by user", [pinned_id]
+        elif matched_pts:
+            fb = select_hero_photo(RawCluster(points=matched_pts))
+            hero_id, hero_fav, hero_reason, hero_candidates = fb.id, fb.is_favorite, "matched", [fb.id]
+        else:
+            hero_id, hero_fav, hero_reason, hero_candidates = None, False, "no photos in date window", []
+
+        stops.append(
+            {
+                "index": idx,
+                "label": label,
+                "city": city,
+                "region": region,
+                "country_code": cc,
+                "lat": round(lat, 5),
+                "lon": round(lon, 5),
+                "start_date": start_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "end_date": end_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "photo_count": len(matched_pts),
+                "is_home_base": is_home,
+                "skip_photo": skip_photo,
+                "pinned_photo": bool(pinned_id),
+                "hero_photo_id": hero_id,
+                "hero_photo_favorite": hero_fav,
+                "hero_photo_path": "",
+                "hero_photo_reason": hero_reason,
+                "hero_candidates": hero_candidates,
+                "cluster_asset_ids": [p.id for p in matched_pts],
+                "distance_from_prev_km": dist_prev,
+                "transport_mode": transport_mode,
+                "corridor_waypoints": [list(w) for w in corridor_waypoints],
+                "route_coords": None,
+            }
+        )
+
+    return _finalize_trip_dict(
+        title=str(title_override or raw.get("title") or config.title_text),
+        subtitle=str(raw.get("subtitle") if "subtitle" in raw else config.subtitle_text),
+        year=int(raw.get("year") or config.year),
+        config=config,
+        stops=stops,
+        home_bases=config.home_bases,
+    )
+
+
+def build_provider(config: Config) -> PhotoProvider:
+    """Instantiate the configured PhotoProvider (LocalFolder, Immich, or Demo)."""
+    if config.source == "demo":
+        return DemoProvider()
+    if config.source == "local":
+        if config.local_folder is None:
+            raise ValueError(
+                "No local photo folder configured. Pass --folder /path/to/photos or set LOCAL_PHOTO_FOLDER in .env."
+            )
+        return LocalFolderProvider(
+            folder=config.local_folder,
+            cache_path=config.data_dir / ".local_exif_cache.json",
+        )
+    if config.source == "immich":
+        return ImmichProvider(
+            base_url=config.immich_url,
+            api_key=config.immich_api_key,
+            bearer_token=config.immich_bearer_token,
+            include_partners=config.include_partners,
+            cache_path=config.data_dir / ".asset_meta_cache.json",
+        )
+    raise ValueError(f"Unsupported photo source: {config.source}")
+
+
+def run_stage1(
+    config: Config,
+    dry_run: bool = False,
+    preview_photos: bool = False,
+    itinerary_path: Optional[Path] = None,
+    export_itinerary_path: Optional[Path] = None,
+    title_override: Optional[str] = None,
+    provider: Optional[PhotoProvider] = None,
+    progress_cb: Optional[Callable[[str, float], None]] = None,
+) -> Dict[str, Any]:
+    """Run Stage 1 with any PhotoProvider and write data/trip_data.json."""
+    config.ensure_dirs()
+    prov = provider or build_provider(config)
+    points = prov.fetch_points(config.year, progress_cb=progress_cb)
+
+    if progress_cb:
+        progress_cb("Clustering trips & resolving cities...", 0.52)
+
+    if itinerary_path is not None:
+        print(f"[Stage 1] Using itinerary: {itinerary_path}")
+        trip_data = build_trip_data_from_itinerary(itinerary_path, points, config, title_override=title_override)
+    else:
+        trip_data = build_trip_data(points, config)
+
+    if config.show_photos:
+        if progress_cb:
+            progress_cb("Selecting destination highlight photos...", 0.65)
+        enrich_smart_hero_photos(trip_data, config, prov)
+        if config.gpu_photo_ranking and (not dry_run or preview_photos):
+            if progress_cb:
+                progress_cb("Scoring photo finalists on GPU...", 0.74)
+            rank_shortlist_on_gpu(trip_data, config, prov)
+    else:
+        print("[Stage 1] Map-only mode (--no-photos): skipping photo selection & thumbnails.")
+
+    if progress_cb:
+        progress_cb("Computing road & rail route corridors...", 0.82)
+    enrich_road_routes(trip_data, config)
+
+    if export_itinerary_path is not None:
+        export_editable_itinerary(trip_data, export_itinerary_path)
+
+    if not config.show_photos:
+        if not dry_run:
+            for old in config.photos_dir.glob("*.jpg"):
+                old.unlink(missing_ok=True)
+    elif not dry_run or preview_photos:
+        if progress_cb:
+            progress_cb("Exporting hero thumbnails...", 0.90)
+        download_hero_photos(trip_data, config, prov)
+        generate_hero_contact_sheet(trip_data, config)
+
+    clean_data = dict(trip_data)
+    clean_data["stops"] = [
+        {
+            k: v
+            for k, v in s.items()
+            if k not in {"cluster_asset_ids", "shortlist_candidates", "pinned_photo"}
+        }
+        for s in trip_data.get("stops", [])
+    ]
+
+    config.trip_data_path.write_text(json.dumps(clean_data, indent=2), encoding="utf-8")
+    print(f"[Stage 1] Wrote itinerary JSON to {config.trip_data_path}")
+    print(format_itinerary_table(clean_data))
+    if progress_cb:
+        progress_cb("Itinerary ready", 1.0)
+    return clean_data

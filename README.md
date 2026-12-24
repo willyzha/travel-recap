@@ -2,6 +2,8 @@
 
 Turn a year of geotagged photos into a cinematic 60 fps **3D globe travel recap video** — completely locally, with **zero paid APIs** and **zero cloud uploads**.
 
+![Travel Recap Themes Preview — Documentary Editorial and Ultra-Minimal Apple in Map-Only and Photo Modes](docs/preview.jpg)
+
 Works with **any local photo folder** (JPG, PNG, WEBP, iPhone HEIC EXIF) or an optional self-hosted **Immich** server, and ships as a monorepo with:
 - **`core/`** — Provider-agnostic clustering, offline GeoNames city resolution, automatic **Flight / Roadtrip / High-Speed Rail** detection, MapLibre GL JS v5 3D globe renderer (`editorial` and `apple` themes), and headless Playwright + FFmpeg encoder (`libx264` or NVIDIA `h264_nvenc`).
 - **`web/`** — Container-hosted FastAPI web app (`Docker` / Unraid friendly) with a 3-step self-service UI, Immich sign-in or local folder scan, interactive stop editor, serialized GPU queue, and direct **MP4 download**.

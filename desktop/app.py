@@ -46,7 +46,24 @@ def _reveal_in_file_manager(target: Path) -> None:
         subprocess.Popen(["xdg-open", str(folder)])
 
 
+def _ensure_stdio_streams() -> None:
+    """Ensure sys.stdout and sys.stderr are never None in PyInstaller --windowed builds."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    try:
+        log_dir = Path.home() / ".cache" / "travel-recap"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_fh = (log_dir / "desktop.log").open("a", encoding="utf-8", buffering=1)
+    except Exception:
+        log_fh = open(os.devnull, "w", encoding="utf-8")
+    if sys.stdout is None:
+        sys.stdout = log_fh
+    if sys.stderr is None:
+        sys.stderr = log_fh
+
+
 def main() -> int:
+    _ensure_stdio_streams()
     os.environ["DESKTOP_MODE"] = "1"
     # Store desktop temporary jobs inside user's cache directory
     if not os.getenv("RECAP_JOBS_DIR"):
@@ -58,7 +75,7 @@ def main() -> int:
     port = _find_free_port()
     url = f"http://127.0.0.1:{port}/"
 
-    server_cfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server_cfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_config=None)
     server = uvicorn.Server(server_cfg)
     t = threading.Thread(target=server.run, daemon=True)
     t.start()

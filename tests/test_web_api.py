@@ -17,7 +17,7 @@ def test_web_capabilities_and_city_search() -> None:
     resp = client.get("/api/capabilities")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["version"] == "0.1.1"
+    assert body["version"] == "0.1.2"
     assert body["default_home_base"]["name"] == "New York City, NY"
 
     cities = client.get("/api/cities?q=Paris").json()["cities"]
@@ -85,3 +85,20 @@ def test_web_scan_edit_and_download_flow(tmp_path: Path) -> None:
         assert "attachment" in dl_resp.headers["content-disposition"]
     finally:
         job_manager.jobs_root = old_root
+
+
+def test_desktop_windowed_none_stdio_and_uvicorn_config() -> None:
+    import uvicorn
+    from desktop.app import _ensure_stdio_streams
+
+    orig_out, orig_err = sys.stdout, sys.stderr
+    try:
+        sys.stdout = None  # type: ignore[assignment]
+        sys.stderr = None  # type: ignore[assignment]
+        _ensure_stdio_streams()
+        assert sys.stdout is not None and sys.stderr is not None
+        assert hasattr(sys.stderr, "isatty")
+        cfg = uvicorn.Config(app, host="127.0.0.1", port=0, log_config=None)
+        cfg.configure_logging()
+    finally:
+        sys.stdout, sys.stderr = orig_out, orig_err

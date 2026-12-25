@@ -109,12 +109,13 @@ def _run_smoke_test(base_url: str) -> int:
     import io
     from PIL import Image
     from core.config import Config
-    from core.render_video import _popen_kwargs, build_ffmpeg_command, ffmpeg_supports_encoder
+    from core.render_video import _popen_kwargs, build_ffmpeg_command, detect_best_hardware_encoder
 
     ff = resolve_ffmpeg_binary()
     assert ff and Path(ff).exists(), f"FFmpeg binary missing: {ff}"
-    nvenc_ok = ffmpeg_supports_encoder(ff, "h264_nvenc")
-    print(f"[SmokeTest] FFmpeg OK: {ff} (nvenc_hardware={nvenc_ok})", flush=True)
+    hw_enc, _ = detect_best_hardware_encoder(ff)
+    nvenc_ok = hw_enc is not None
+    print(f"[SmokeTest] FFmpeg OK: {ff} (hardware_encoder={hw_enc or 'none'})", flush=True)
 
     with tempfile.TemporaryDirectory(prefix="recap_ff_smoke_") as ff_tmp:
         smoke_mp4 = Path(ff_tmp) / "smoke.mp4"

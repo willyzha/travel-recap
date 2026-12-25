@@ -83,11 +83,119 @@ def resolve_ffmpeg_binary() -> str:
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
+class RenderCancelledError(Exception):
+    """Raised when a video render is aborted via cancel_event."""
+
+
 def _popen_kwargs() -> dict:
     """Prevent flashing console windows on Windows when spawning FFmpeg from a windowed app."""
     if os.name == "nt":
         return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
     return {}
+
+
+def _probe_encoder_args(ffmpeg_bin: str, enc_args: List[str]) -> bool:
+    """Run a fast 1-frame null encode to prove an FFmpeg hardware encoder works on this GPU/driver."""
+    try:
+        probe = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=256x256:d=0.1",
+                "-frames:v",
+                "1",
+                *enc_args,
+                "-pix_fmt",
+                "yuv420p",
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=12,
+            check=False,
+            **_popen_kwargs(),
+        )
+        return probe.returncode == 0
+    except Exception:
+        return False
+
+
+@functools.lru_cache(maxsize=4)
+def detect_best_hardware_encoder(ffmpeg_bin: str) -> Tuple[Optional[str], List[str]]:
+    """Probe available hardware H.264 encoders in priority order and return (name, ffmpeg_args)."""
+    try:
+        res = subprocess.run(
+            [ffmpeg_bin, "-hide_banner", "-encoders"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+            **_popen_kwargs(),
+        )
+        listed = res.stdout
+    except Exception:
+        return None, []
+
+    candidates: List[Tuple[str, List[str]]] = [
+        # Modern NVIDIA NVENC (Maxwell/Pascal/Turing/Ampere/Ada/Blackwell + recent drivers)
+        (
+            "h264_nvenc",
+            [
+                "-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "24",
+                "-b:v", "0", "-maxrate", "10M", "-bufsize", "20M",
+                "-profile:v", "high", "-level", "4.2",
+            ],
+        ),
+        # Legacy NVIDIA NVENC preset fallback (older drivers / Kepler GTX 7xx on older FFmpeg)
+        (
+            "h264_nvenc",
+            [
+                "-c:v", "h264_nvenc", "-preset", "fast", "-rc", "vbr", "-cq", "24",
+                "-b:v", "0", "-maxrate", "10M", "-bufsize", "20M",
+                "-profile:v", "high", "-level", "4.2",
+            ],
+        ),
+    ]
+    if sys.platform == "darwin":
+        candidates.append(
+            (
+                "h264_videotoolbox",
+                [
+                    "-c:v", "h264_videotoolbox", "-b:v", "8M", "-maxrate", "10M",
+                    "-bufsize", "20M", "-profile:v", "high",
+                ],
+            )
+        )
+    if sys.platform == "win32":
+        # Windows Media Foundation hardware H.264 — leverages Windows GPU drivers (NVIDIA/Intel/AMD)
+        candidates.extend(
+            [
+                (
+                    "h264_mf",
+                    ["-c:v", "h264_mf", "-rate_control", "cbr", "-b:v", "8M", "-maxrate", "10M"],
+                ),
+                (
+                    "h264_qsv",
+                    ["-c:v", "h264_qsv", "-preset", "medium", "-global_quality", "23", "-maxrate", "10M"],
+                ),
+                (
+                    "h264_amf",
+                    ["-c:v", "h264_amf", "-quality", "balanced", "-rc", "cqp", "-qp_i", "23", "-qp_p", "23"],
+                ),
+            ]
+        )
+
+    for enc_name, enc_args in candidates:
+        if enc_name in listed and _probe_encoder_args(ffmpeg_bin, enc_args):
+            return enc_name, enc_args
+    return None, []
 
 
 @functools.lru_cache(maxsize=8)
@@ -104,41 +212,24 @@ def ffmpeg_supports_encoder(ffmpeg_bin: str, encoder: str) -> bool:
         )
         if encoder not in res.stdout:
             return False
-        # Hardware encoders (e.g. h264_nvenc) are often compiled into static Windows FFmpeg binaries
-        # even on PCs without an NVIDIA GPU or compatible driver. Probe with a real 1-frame encode.
-        if "nvenc" in encoder:
-            probe = subprocess.run(
-                [
-                    ffmpeg_bin,
-                    "-hide_banner",
-                    "-loglevel",
-                    "error",
-                    "-f",
-                    "lavfi",
-                    "-i",
-                    "color=c=black:s=256x256:d=0.1",
-                    "-frames:v",
-                    "1",
-                    "-c:v",
-                    encoder,
-                    "-preset",
-                    "p5",
-                    "-pix_fmt",
-                    "yuv420p",
-                    "-f",
-                    "null",
-                    "-",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=12,
-                check=False,
-                **_popen_kwargs(),
-            )
-            return probe.returncode == 0
+        if encoder == "h264_nvenc":
+            hw_name, _ = detect_best_hardware_encoder(ffmpeg_bin)
+            return hw_name == "h264_nvenc"
+        if any(tok in encoder for tok in ("nvenc", "qsv", "amf", "mf", "videotoolbox")):
+            return _probe_encoder_args(ffmpeg_bin, ["-c:v", encoder])
         return True
     except Exception:
         return False
+
+
+def resolve_effective_gpu_webgl(config: Config) -> bool:
+    """Decide whether Chromium should use hardware GPU WebGL (D3D11/Metal/EGL) vs CPU SwiftShader."""
+    if config.use_gpu_webgl is not None:
+        return bool(config.use_gpu_webgl)
+    # Windows (D3D11) and macOS (Metal) desktops have hardware GPUs even when FFmpeg uses libx264
+    if sys.platform in {"win32", "darwin"}:
+        return True
+    return bool(config.use_nvenc)
 
 
 def resolve_browser_launch_kwargs(use_gpu: bool = False) -> dict:
@@ -188,6 +279,39 @@ def resolve_browser_launch_kwargs(use_gpu: bool = False) -> dict:
     return launch_kwargs
 
 
+def _resolve_video_encoder_args(ffmpeg_bin: str, use_hw: bool) -> Tuple[List[str], str]:
+    """Choose best working hardware H.264 encoder when use_hw=True, else fast CPU libx264."""
+    if use_hw:
+        hw_name, hw_args = detect_best_hardware_encoder(ffmpeg_bin)
+        if hw_name and hw_args:
+            return [*hw_args, "-pix_fmt", "yuv420p"], hw_name
+        print(
+            "[Stage 3] Note: No compatible hardware H.264 encoder available on this driver; "
+            "using CPU libx264 (3D globe WebGL still uses your GPU)."
+        )
+    return (
+        [
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            "23",
+            "-maxrate",
+            "10M",
+            "-bufsize",
+            "20M",
+            "-profile:v",
+            "high",
+            "-level",
+            "4.2",
+            "-pix_fmt",
+            "yuv420p",
+        ],
+        "libx264",
+    )
+
+
 def build_ffmpeg_command(
     ffmpeg_bin: str,
     config: Config,
@@ -220,61 +344,8 @@ def build_ffmpeg_command(
     if has_audio:
         cmd.extend(["-stream_loop", "-1", "-i", str(config.audio_path)])
 
-    chosen_encoder = "libx264"
-    if config.use_nvenc:
-        if ffmpeg_supports_encoder(ffmpeg_bin, "h264_nvenc"):
-            chosen_encoder = "h264_nvenc"
-            cmd.extend(
-                [
-                    "-c:v",
-                    "h264_nvenc",
-                    "-preset",
-                    "p5",
-                    "-rc",
-                    "vbr",
-                    "-cq",
-                    "24",
-                    "-b:v",
-                    "0",
-                    "-maxrate",
-                    "10M",
-                    "-bufsize",
-                    "20M",
-                    "-profile:v",
-                    "high",
-                    "-level",
-                    "4.2",
-                    "-pix_fmt",
-                    "yuv420p",
-                ]
-            )
-        else:
-            print(
-                "[Stage 3] Warning: USE_NVENC=true requested, but FFmpeg does not report h264_nvenc. "
-                "Falling back to CPU libx264."
-            )
-
-    if chosen_encoder == "libx264":
-        cmd.extend(
-            [
-                "-c:v",
-                "libx264",
-                "-preset",
-                "medium",
-                "-crf",
-                "23",
-                "-maxrate",
-                "10M",
-                "-bufsize",
-                "20M",
-                "-profile:v",
-                "high",
-                "-level",
-                "4.2",
-                "-pix_fmt",
-                "yuv420p",
-            ]
-        )
+    enc_args, chosen_encoder = _resolve_video_encoder_args(ffmpeg_bin, use_hw=config.use_nvenc)
+    cmd.extend(enc_args)
 
     if has_audio:
         fade_dur = min(2.0, max(0.5, config.outro_sec * 0.5))
@@ -337,6 +408,69 @@ def _launch_chromium(pw, use_gpu: bool):
         ) from first_err
 
 
+def _launch_scene_page(pw, scene_url: str, width: int, height: int, use_gpu: bool):
+    """Launch Chromium and load the MapLibre 3D globe scene, falling back to SwiftShader if GPU WebGL fails."""
+    attempts = [True, False] if use_gpu else [False]
+    last_err: Optional[Exception] = None
+    for gpu_flag in attempts:
+        browser = None
+        try:
+            browser = _launch_chromium(pw, use_gpu=gpu_flag)
+            context = browser.new_context(
+                viewport={"width": width, "height": height},
+                device_scale_factor=1,
+            )
+            page = context.new_page()
+            console_errors: List[str] = []
+            page.on(
+                "console",
+                lambda msg: console_errors.append(msg.text) if msg.type == "error" else None,
+            )
+            page.on("pageerror", lambda err: console_errors.append(str(err)))
+
+            page.goto(scene_url, wait_until="domcontentloaded", timeout=60000)
+            page.wait_for_function(
+                "() => window.__REWIND_READY__ === true || window.__REWIND_ERROR__ !== null",
+                timeout=60000,
+            )
+            init_err = page.evaluate("() => window.__REWIND_ERROR__")
+            webgl_info = page.evaluate(
+                """() => {
+                    const c = document.createElement('canvas');
+                    const gl = c.getContext('webgl2') || c.getContext('webgl');
+                    if (!gl) return 'NO_WEBGL';
+                    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+                    return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+                }"""
+            )
+            if init_err or webgl_info == "NO_WEBGL":
+                err_msg = init_err or "WebGL unavailable"
+                browser.close()
+                browser = None
+                if gpu_flag:
+                    print(f"[Stage 3] Hardware WebGL unavailable ({err_msg}); falling back to SwiftShader.", flush=True)
+                    continue
+                raise RuntimeError(f"Renderer init failed:\n{err_msg}")
+            return browser, context, page, str(webgl_info), console_errors
+        except Exception as exc:
+            if browser is not None:
+                try:
+                    browser.close()
+                except Exception:
+                    pass
+            last_err = exc
+            if gpu_flag:
+                print(f"[Stage 3] Hardware WebGL launch failed ({exc}); falling back to SwiftShader.", flush=True)
+                continue
+            raise
+    raise last_err or RuntimeError("Failed to launch Chromium renderer.")
+
+
+def _check_cancel(cancel_event: Optional[threading.Event]) -> None:
+    if cancel_event is not None and cancel_event.is_set():
+        raise RenderCancelledError("Render cancelled by user.")
+
+
 def _render_frame_chunk(
     chunk_idx: int,
     start_frame: int,
@@ -353,8 +487,13 @@ def _render_frame_chunk(
     chunk_mp4: Path,
     snapshot_frames: List[int],
     snapshots_dir: Optional[Path],
+    use_gpu_webgl: Optional[bool] = None,
+    progress_cb: Optional[Callable[[int, int], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
+    on_renderer_info: Optional[Callable[[str, str], None]] = None,
 ) -> Tuple[int, int]:
     """Worker function: renders [start_frame, end_frame) in an isolated browser + FFmpeg pipe."""
+    _check_cancel(cancel_event)
     input_codec = "mjpeg" if frame_format == "jpeg" else "png"
     cmd: List[str] = [
         ffmpeg_bin,
@@ -371,95 +510,34 @@ def _render_frame_chunk(
         "-i",
         "-",
     ]
-
-    if use_nvenc and ffmpeg_supports_encoder(ffmpeg_bin, "h264_nvenc"):
-        cmd.extend(
-            [
-                "-c:v",
-                "h264_nvenc",
-                "-preset",
-                "p5",
-                "-rc",
-                "vbr",
-                "-cq",
-                "24",
-                "-b:v",
-                "0",
-                "-maxrate",
-                "10M",
-                "-bufsize",
-                "20M",
-                "-profile:v",
-                "high",
-                "-level",
-                "4.2",
-                "-pix_fmt",
-                "yuv420p",
-            ]
-        )
-    else:
-        cmd.extend(
-            [
-                "-c:v",
-                "libx264",
-                "-preset",
-                "medium",
-                "-crf",
-                "23",
-                "-maxrate",
-                "10M",
-                "-bufsize",
-                "20M",
-                "-profile:v",
-                "high",
-                "-level",
-                "4.2",
-                "-pix_fmt",
-                "yuv420p",
-            ]
-        )
+    enc_args, chosen_encoder = _resolve_video_encoder_args(ffmpeg_bin, use_hw=use_nvenc)
+    cmd.extend(enc_args)
     cmd.append(str(chunk_mp4))
 
     snap_set = set(snapshot_frames)
     chunk_count = end_frame - start_frame
     t0 = time.monotonic()
+    gpu_flag = use_nvenc if use_gpu_webgl is None else bool(use_gpu_webgl)
 
     with sync_playwright() as pw:
-        browser = _launch_chromium(pw, use_gpu=use_nvenc)
-        context = browser.new_context(
-            viewport={"width": width, "height": height},
-            device_scale_factor=1,
-        )
-        page = context.new_page()
-        page.goto(scene_url, wait_until="domcontentloaded", timeout=60000)
-        page.wait_for_function(
-            "() => window.__REWIND_READY__ === true || window.__REWIND_ERROR__ !== null",
-            timeout=60000,
-        )
-        init_err = page.evaluate("() => window.__REWIND_ERROR__")
-        if init_err:
-            browser.close()
-            raise RuntimeError(f"[Worker {chunk_idx}] Renderer init failed:\n{init_err}")
-
+        browser, context, page, webgl_info, _ = _launch_scene_page(pw, scene_url, width, height, use_gpu=gpu_flag)
         if chunk_idx == 0:
-            webgl_info = page.evaluate(
-                """() => {
-                    const c = document.createElement('canvas');
-                    const gl = c.getContext('webgl2') || c.getContext('webgl');
-                    if (!gl) return 'NO_WEBGL';
-                    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-                    return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-                }"""
-            )
-            print(f"[Stage 3] WebGL Renderer: {webgl_info}", flush=True)
+            print(f"[Stage 3] WebGL Renderer: {webgl_info} | Video Encoder: {chosen_encoder}", flush=True)
+            if on_renderer_info:
+                on_renderer_info(webgl_info, chosen_encoder)
 
         # Pre-warm satellite tiles densely across this chunk's time range so every tile is cached in GPU VRAM
         chunk_t_start = start_frame / float(fps)
         chunk_t_end = (end_frame - 1) / float(fps)
         warmup_steps = max(10, min(24, int((chunk_t_end - chunk_t_start) * 3) + 4))
-        for i in range(warmup_steps + 1):
-            wt = chunk_t_start + (i / warmup_steps) * max(0.0, chunk_t_end - chunk_t_start)
-            page.evaluate("([t, wait]) => window.setFrameTime(t, wait)", [wt, True])
+        try:
+            for i in range(warmup_steps + 1):
+                _check_cancel(cancel_event)
+                wt = chunk_t_start + (i / warmup_steps) * max(0.0, chunk_t_end - chunk_t_start)
+                page.evaluate("([t, wait]) => window.setFrameTime(t, wait)", [wt, True])
+        except RenderCancelledError:
+            browser.close()
+            raise
 
         cdp = context.new_cdp_session(page)
         cdp_params = (
@@ -471,8 +549,12 @@ def _render_frame_chunk(
         ff_proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, **_popen_kwargs())
         assert ff_proc.stdin is not None
         pipe_err: Optional[Exception] = None
+        cancelled = False
         try:
             for offset, frame_idx in enumerate(range(start_frame, end_frame)):
+                if cancel_event is not None and cancel_event.is_set():
+                    cancelled = True
+                    break
                 t_sec = frame_idx / float(fps)
                 # Always ensure tiles are loaded (instant ~1 rAF when cached; pauses briefly only if a new tile is in flight)
                 page.evaluate("([t, wait]) => window.setFrameTime(t, wait)", [t_sec, True])
@@ -494,6 +576,8 @@ def _render_frame_chunk(
 
                 done_n = offset + 1
                 if done_n % max(1, fps) == 0 or done_n == chunk_count:
+                    if progress_cb:
+                        progress_cb(start_frame + done_n, total_frames)
                     elapsed = time.monotonic() - t0
                     rate = done_n / max(0.01, elapsed)
                     pct = done_n / chunk_count * 100.0
@@ -507,10 +591,18 @@ def _render_frame_chunk(
                 ff_proc.stdin.close()
             except OSError:
                 pass
+            if cancelled:
+                try:
+                    ff_proc.terminate()
+                except Exception:
+                    pass
             stderr_out = ff_proc.stderr.read().decode("utf-8", errors="replace") if ff_proc.stderr else ""
             ret = ff_proc.wait()
             browser.close()
 
+        if cancelled:
+            chunk_mp4.unlink(missing_ok=True)
+            raise RenderCancelledError("Render cancelled by user.")
         if ret != 0 or pipe_err is not None:
             detail = stderr_out.strip() or str(pipe_err or "unknown pipe error")
             raise RuntimeError(f"[Worker {chunk_idx}] FFmpeg exited with {ret}:\n{detail}")
@@ -592,8 +684,11 @@ def render_video(
     save_snapshots_dir: Optional[Path] = None,
     workers: int = 0,
     progress_cb: Optional[Callable[[int, int], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
+    on_renderer_info: Optional[Callable[[str, str], None]] = None,
 ) -> Path:
     """Render the MapLibre 3D globe scene frame-by-frame into a smooth MP4 via Playwright + FFmpeg."""
+    _check_cancel(cancel_event)
     config.ensure_dirs()
     if not config.trip_data_path.exists():
         raise FileNotFoundError(
@@ -608,9 +703,10 @@ def render_video(
     ffmpeg_bin = resolve_ffmpeg_binary()
     frame_format = "png" if lossless_frames else "jpeg"
     total_frames = max(1, int(round(config.duration_sec * config.fps)))
+    gpu_webgl = resolve_effective_gpu_webgl(config)
 
     if workers <= 0:
-        if config.use_nvenc or total_frames < 240:
+        if config.use_nvenc or gpu_webgl or total_frames < 240:
             effective_workers = 1
         else:
             cpu_n = os.cpu_count() or 2
@@ -632,20 +728,20 @@ def render_video(
 
     serve_root = config.work_dir or PROJECT_ROOT
 
-    encoder_label = "h264_nvenc" if (config.use_nvenc and ffmpeg_supports_encoder(ffmpeg_bin, "h264_nvenc")) else "libx264"
+    _, encoder_label = _resolve_video_encoder_args(ffmpeg_bin, use_hw=config.use_nvenc)
     print(
         f"[Stage 3] Rendering {total_frames} frames ({config.duration_sec:.1f}s @ {config.fps} fps, "
-        f"{config.output_width}x{config.output_height}, theme={config.theme}, units={config.units}, encoder={encoder_label}, workers={effective_workers})...",
+        f"{config.output_width}x{config.output_height}, theme={config.theme}, units={config.units}, "
+        f"gpu_webgl={gpu_webgl}, encoder={encoder_label}, workers={effective_workers})...",
         flush=True,
     )
 
     t_start = time.monotonic()
 
-    # On GPU (Quadro P1000 4 GB VRAM), Chromium's EGL compositor gradually accumulates VRAM
-    # across consecutive CDP Page.captureScreenshot calls. Recycling the browser sequentially
-    # every ~400 frames keeps VRAM safely around ~1.1 GB / 4.0 GB and prevents WebGL OOM/white frames.
+    # On discrete GPUs (2-4 GB VRAM like GTX 770 / Quadro P1000), Chromium's compositor accumulates
+    # VRAM across consecutive CDP screenshots. Recycling the browser every ~400 frames keeps VRAM low.
     gpu_chunk_size = 400
-    use_sequential_gpu_chunks = config.use_nvenc and effective_workers == 1 and total_frames > gpu_chunk_size
+    use_sequential_gpu_chunks = (config.use_nvenc or gpu_webgl) and effective_workers == 1 and total_frames > gpu_chunk_size
 
     if effective_workers > 1 or use_sequential_gpu_chunks:
         snapshot_frames = (
@@ -670,10 +766,11 @@ def render_video(
                 num_chunks = (total_frames + gpu_chunk_size - 1) // gpu_chunk_size
                 print(
                     f"[Stage 3] Using {num_chunks} sequential GPU chunks ({gpu_chunk_size} frames each) "
-                    f"to keep Quadro VRAM low and prevent WebGL context loss.",
+                    f"to keep GPU VRAM low and prevent WebGL context loss.",
                     flush=True,
                 )
                 for idx in range(num_chunks):
+                    _check_cancel(cancel_event)
                     s_f = idx * gpu_chunk_size
                     e_f = min(total_frames, s_f + gpu_chunk_size)
                     chunk_mp4 = tmp_dir / f"chunk_{idx:02d}.mp4"
@@ -694,9 +791,11 @@ def render_video(
                         chunk_mp4,
                         snapshot_frames,
                         save_snapshots_dir,
+                        use_gpu_webgl=gpu_webgl,
+                        progress_cb=progress_cb,
+                        cancel_event=cancel_event,
+                        on_renderer_info=on_renderer_info,
                     )
-                    if progress_cb:
-                        progress_cb(e_f, total_frames)
             else:
                 futures = []
                 base = total_frames // effective_workers
@@ -729,16 +828,19 @@ def render_video(
                                 chunk_mp4,
                                 snapshot_frames,
                                 save_snapshots_dir,
+                                gpu_webgl,
                             )
                         )
 
                     completed_frames = 0
                     for fut in concurrent.futures.as_completed(futures):
+                        _check_cancel(cancel_event)
                         _, cnt = fut.result()
                         completed_frames += cnt
                         if progress_cb:
                             progress_cb(min(total_frames, completed_frames), total_frames)
 
+            _check_cancel(cancel_event)
             print("[Stage 3] Concatenating rendered chunks with FFmpeg...", flush=True)
             _concat_chunks(ffmpeg_bin, chunk_files, config, target_mp4)
 
@@ -747,57 +849,31 @@ def render_video(
         print(f"[Stage 3] Done! Saved {target_mp4} ({size_mb:.2f} MB) in {elapsed_total:.1f}s.")
         return target_mp4
 
-    ffmpeg_cmd, _ = build_ffmpeg_command(ffmpeg_bin, config, target_mp4, frame_format=frame_format)
+    ffmpeg_cmd, chosen_enc = build_ffmpeg_command(ffmpeg_bin, config, target_mp4, frame_format=frame_format)
 
     with _LocalStaticServer(serve_root, RENDERER_DIR) as server:
         scene_url = f"{server.base_url}/renderer/index.html?{query}"
 
         with sync_playwright() as pw:
-            browser = _launch_chromium(pw, use_gpu=config.use_nvenc)
-            context = browser.new_context(
-                viewport={"width": config.output_width, "height": config.output_height},
-                device_scale_factor=1,
-            )
-            page = context.new_page()
-
-            console_errors: List[str] = []
-            page.on(
-                "console",
-                lambda msg: console_errors.append(msg.text) if msg.type == "error" else None,
-            )
-            page.on("pageerror", lambda err: console_errors.append(str(err)))
-
             print(f"[Stage 3] Loading 3D globe scene at {scene_url}")
-            page.goto(scene_url, wait_until="domcontentloaded", timeout=60000)
-
-            # Log active WebGL renderer to confirm hardware GPU vs SwiftShader
-            webgl_info = page.evaluate(
-                """() => {
-                    const c = document.createElement('canvas');
-                    const gl = c.getContext('webgl2') || c.getContext('webgl');
-                    if (!gl) return 'NO_WEBGL';
-                    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-                    return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-                }"""
+            browser, context, page, webgl_info, console_errors = _launch_scene_page(
+                pw, scene_url, config.output_width, config.output_height, use_gpu=gpu_webgl
             )
-            print(f"[Stage 3] WebGL Renderer: {webgl_info}", flush=True)
-
-            # Wait until MapLibre globe + trip_data.json + hero photos are ready
-            page.wait_for_function(
-                "() => window.__REWIND_READY__ === true || window.__REWIND_ERROR__ !== null",
-                timeout=60000,
-            )
-            init_err = page.evaluate("() => window.__REWIND_ERROR__")
-            if init_err:
-                browser.close()
-                raise RuntimeError(f"Renderer initialization failed:\n{init_err}")
+            print(f"[Stage 3] WebGL Renderer: {webgl_info} | Video Encoder: {chosen_enc}", flush=True)
+            if on_renderer_info:
+                on_renderer_info(webgl_info, chosen_enc)
 
             # Pre-warm satellite tiles across key timestamps so the 60 fps pass stays crisp & fast
             warmup_steps = min(24, max(8, int(config.duration_sec)))
             print(f"[Stage 3] Pre-warming satellite map tiles ({warmup_steps} keyframes)...")
-            for i in range(warmup_steps + 1):
-                wt = (i / warmup_steps) * config.duration_sec
-                page.evaluate("([t, wait]) => window.setFrameTime(t, wait)", [wt, True])
+            try:
+                for i in range(warmup_steps + 1):
+                    _check_cancel(cancel_event)
+                    wt = (i / warmup_steps) * config.duration_sec
+                    page.evaluate("([t, wait]) => window.setFrameTime(t, wait)", [wt, True])
+            except RenderCancelledError:
+                browser.close()
+                raise
 
             # Snapshot keyframes (intro, journey mid-flight, stop dwell + photo card, outro) if requested
             snapshot_frames = set()
@@ -826,9 +902,13 @@ def render_video(
             )
             assert ff_proc.stdin is not None
             pipe_err: Optional[Exception] = None
+            cancelled = False
 
             try:
                 for frame_idx in range(total_frames):
+                    if cancel_event is not None and cancel_event.is_set():
+                        cancelled = True
+                        break
                     t_sec = frame_idx / float(config.fps)
                     page.evaluate("([t, wait]) => window.setFrameTime(t, wait)", [t_sec, True])
 
@@ -861,10 +941,18 @@ def render_video(
                     ff_proc.stdin.close()
                 except OSError:
                     pass
+                if cancelled:
+                    try:
+                        ff_proc.terminate()
+                    except Exception:
+                        pass
                 stderr_out = ff_proc.stderr.read().decode("utf-8", errors="replace") if ff_proc.stderr else ""
                 ret = ff_proc.wait()
                 browser.close()
 
+            if cancelled:
+                target_mp4.unlink(missing_ok=True)
+                raise RenderCancelledError("Render cancelled by user.")
             if ret != 0 or pipe_err is not None:
                 detail = stderr_out.strip() or str(pipe_err or "unknown pipe error")
                 raise RuntimeError(f"FFmpeg exited with code {ret}:\n{detail}")

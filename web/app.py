@@ -12,6 +12,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -37,7 +38,11 @@ from core.clustering import (
 from core.config import Config, DEFAULT_HOME_BASES, HomeBase, IS_FROZEN, PROJECT_ROOT, RENDERER_DIR
 from core.models import haversine_km, parse_iso_timestamp
 from core.providers.immich import ImmichClient
-from core.render_video import ffmpeg_supports_encoder, render_video, resolve_ffmpeg_binary
+from core.render_video import (
+    detect_best_hardware_encoder,
+    render_video,
+    resolve_ffmpeg_binary,
+)
 from web.jobs import JobManager, JobState
 
 WEB_DIR = PROJECT_ROOT / "web"
@@ -71,12 +76,17 @@ def _default_output_dir() -> str:
     return str(PROJECT_ROOT / "output")
 
 
-def _nvenc_available() -> bool:
+def _detected_hardware_encoder() -> Optional[str]:
     try:
         ff = resolve_ffmpeg_binary()
-        return ffmpeg_supports_encoder(ff, "h264_nvenc")
+        enc_name, _ = detect_best_hardware_encoder(ff)
+        return enc_name
     except Exception:
-        return False
+        return None
+
+
+def _nvenc_available() -> bool:
+    return _detected_hardware_encoder() is not None
 
 
 # ---------- Pydantic Request Models ----------
@@ -160,6 +170,7 @@ class RenderRequest(BaseModel):
     duration_sec: float = Field(40.0, ge=10.0, le=180.0)
     output_dir: Optional[str] = None
     use_nvenc: Optional[bool] = None
+    use_gpu_webgl: Optional[bool] = None
 
 
 # ---------- FastAPI App ----------
@@ -201,6 +212,7 @@ def app_logo() -> FileResponse:
 
 @app.get("/api/capabilities")
 def get_capabilities() -> Dict[str, Any]:
+    hw_enc = _detected_hardware_encoder()
     return {
         "version": __version__,
         "desktop_mode": _is_desktop_mode(),
@@ -211,7 +223,9 @@ def get_capabilities() -> Dict[str, Any]:
             "lat": DEFAULT_HOME_BASES[0].lat,
             "lon": DEFAULT_HOME_BASES[0].lon,
         },
-        "nvenc_available": _nvenc_available(),
+        "nvenc_available": hw_enc is not None,
+        "hardware_encoder": hw_enc,
+        "gpu_webgl_default": sys.platform in {"win32", "darwin"} or hw_enc is not None,
     }
 
 
@@ -744,7 +758,7 @@ def start_render(job_id: str, req: RenderRequest) -> Dict[str, Any]:
     job = job_manager.get_job(job_id)
     if not job or not job.config or not job.trip_data:
         raise HTTPException(status_code=404, detail="Job not found")
-    if job.status in {"queued", "rendering"}:
+    if job.status in {"queued", "rendering", "cancelling"}:
         raise HTTPException(status_code=409, detail="Render already in progress for this job.")
 
     cfg = job.config
@@ -760,6 +774,7 @@ def start_render(job_id: str, req: RenderRequest) -> Dict[str, Any]:
         cfg.use_nvenc = req.use_nvenc
     else:
         cfg.use_nvenc = _nvenc_available()
+    cfg.use_gpu_webgl = req.use_gpu_webgl
 
     # Keep trip_data.json synchronized with latest units & show_photos toggle
     job.trip_data["units"] = cfg.units
@@ -772,7 +787,15 @@ def start_render(job_id: str, req: RenderRequest) -> Dict[str, Any]:
         assert j.config is not None
         job_manager.update(j.job_id, status="rendering", stage="render", message="Starting 3D globe renderer...", progress=0.04)
 
+        def _on_info(webgl_name: str, enc_name: str) -> None:
+            short_gl = webgl_name if len(webgl_name) <= 68 else (webgl_name[:65] + "...")
+            j.renderer_summary = f"WebGL: {short_gl} · Encoder: {enc_name}"
+            if not j.cancel_event.is_set():
+                job_manager.update(j.job_id, message=f"Pre-warming map tiles ({enc_name})...")
+
         def _on_frame(done: int, total: int) -> None:
+            if j.cancel_event.is_set():
+                return
             pct = 0.05 + 0.90 * (done / max(1, total))
             job_manager.update(
                 j.job_id,
@@ -783,8 +806,14 @@ def start_render(job_id: str, req: RenderRequest) -> Dict[str, Any]:
             )
 
         # Keep single-process worker when frozen in PyInstaller desktop bundles to avoid spawning duplicate GUI processes
-        render_workers = 1 if (j.config.use_nvenc or IS_FROZEN) else 0
-        mp4 = render_video(config=j.config, workers=render_workers, progress_cb=_on_frame)
+        render_workers = 1 if (j.config.use_nvenc or j.config.use_gpu_webgl or IS_FROZEN) else 0
+        mp4 = render_video(
+            config=j.config,
+            workers=render_workers,
+            progress_cb=_on_frame,
+            cancel_event=j.cancel_event,
+            on_renderer_info=_on_info,
+        )
         j.output_path = mp4
 
         if export_dir is not None:
@@ -796,6 +825,14 @@ def start_render(job_id: str, req: RenderRequest) -> Dict[str, Any]:
         job_manager.update(j.job_id, status="done", stage="done", message="Video ready!", progress=1.0)
 
     job_manager.submit_render(job_id, _do_render)
+    return {"ok": True, "job": job.to_public_dict()}
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+def cancel_render(job_id: str) -> Dict[str, Any]:
+    job = job_manager.cancel_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
     return {"ok": True, "job": job.to_public_dict()}
 
 
@@ -823,7 +860,7 @@ async def stream_job_events(job_id: str) -> StreamingResponse:
             if payload != last_sent:
                 yield f"data: {payload}\n\n"
                 last_sent = payload
-            if cur.status in {"done", "error"}:
+            if cur.status in {"done", "error", "cancelled"}:
                 break
             await asyncio.sleep(0.5)
 

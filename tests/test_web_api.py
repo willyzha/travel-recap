@@ -17,7 +17,7 @@ def test_web_capabilities_and_city_search() -> None:
     resp = client.get("/api/capabilities")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["version"] == "0.1.6"
+    assert body["version"] == "0.1.7"
     assert body["default_home_base"]["name"] == "New York City, NY"
 
     cities = client.get("/api/cities?q=Paris").json()["cities"]
@@ -205,3 +205,43 @@ def test_ffmpeg_nvenc_hardware_probe_and_jpeg_pipe_encode(tmp_path: Path) -> Non
     rc = proc.wait()
     assert rc == 0, f"FFmpeg pipe encode failed: {err}"
     assert out_mp4.exists() and out_mp4.stat().st_size > 500
+
+
+def test_cancel_render_endpoint_and_cancelled_state(tmp_path: Path) -> None:
+    import threading
+    import time
+    from core.render_video import RenderCancelledError
+
+    old_root = job_manager.jobs_root
+    job_manager.jobs_root = tmp_path / "jobs"
+    job_manager.jobs_root.mkdir(parents=True, exist_ok=True)
+    try:
+        client = TestClient(app)
+        job = job_manager.create_job()
+        started = threading.Event()
+
+        def _fake_render(j) -> None:
+            job_manager.update(j.job_id, status="rendering", stage="render", message="Rendering...", progress=0.2)
+            started.set()
+            for _ in range(100):
+                if j.cancel_event.is_set():
+                    raise RenderCancelledError("cancelled")
+                time.sleep(0.02)
+
+        job_manager.submit_render(job.job_id, _fake_render)
+        assert started.wait(timeout=3.0)
+
+        resp = client.post(f"/api/jobs/{job.job_id}/cancel")
+        assert resp.status_code == 200
+        assert resp.json()["ok"] is True
+
+        # Wait briefly for worker thread to catch RenderCancelledError and settle
+        for _ in range(50):
+            st = client.get(f"/api/jobs/{job.job_id}").json()
+            if st["status"] == "cancelled":
+                break
+            time.sleep(0.02)
+        assert st["status"] == "cancelled"
+        assert st["error"] is None
+    finally:
+        job_manager.jobs_root = old_root

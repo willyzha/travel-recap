@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from core.config import Config, PROJECT_ROOT
+from core.render_video import RenderCancelledError
 
 
 @dataclass
@@ -31,6 +32,8 @@ class JobState:
     stop_candidates: Dict[str, List[str]] = field(default_factory=dict)
     output_path: Optional[Path] = None
     exported_path: Optional[Path] = None
+    renderer_summary: str = ""
+    cancel_event: threading.Event = field(default_factory=threading.Event)
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
     session_id: Optional[str] = None
@@ -46,6 +49,7 @@ class JobState:
             "has_video": bool(self.output_path and self.output_path.exists()),
             "video_name": self.output_path.name if self.output_path else None,
             "exported_path": str(self.exported_path) if self.exported_path else None,
+            "renderer_summary": self.renderer_summary,
             "updated_at": self.updated_at,
         }
 
@@ -80,7 +84,25 @@ class JobManager:
 
     def has_active_jobs(self) -> bool:
         with self._lock:
-            return any(j.status in {"scanning", "queued", "rendering"} for j in self._jobs.values())
+            return any(j.status in {"scanning", "queued", "rendering", "cancelling"} for j in self._jobs.values())
+
+    def cancel_job(self, job_id: str) -> Optional[JobState]:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if not job:
+                return None
+            job.cancel_event.set()
+            if job.status == "queued":
+                job.status = "cancelled"
+                job.stage = "cancelled"
+                job.message = "Render cancelled."
+                job.updated_at = time.time()
+            elif job.status == "rendering":
+                job.status = "cancelling"
+                job.stage = "cancelling"
+                job.message = "Cancelling render…"
+                job.updated_at = time.time()
+            return job
 
     def update(
         self,
@@ -112,13 +134,23 @@ class JobManager:
         job = self.get_job(job_id)
         if not job:
             raise KeyError(f"Unknown job: {job_id}")
+        job.cancel_event.clear()
+        job.renderer_summary = ""
         self.update(job_id, status="queued", stage="queue", message="Queued for rendering...", progress=0.02, error=None)
 
         def _runner() -> None:
+            if job.cancel_event.is_set():
+                self.update(job_id, status="cancelled", stage="cancelled", message="Render cancelled.")
+                return
             try:
                 fn(job)
+            except RenderCancelledError:
+                self.update(job_id, status="cancelled", stage="cancelled", message="Render cancelled.", error=None)
             except Exception as exc:
-                self.update(job_id, status="error", stage="error", message=str(exc), error=str(exc))
+                if job.cancel_event.is_set():
+                    self.update(job_id, status="cancelled", stage="cancelled", message="Render cancelled.", error=None)
+                else:
+                    self.update(job_id, status="error", stage="error", message=str(exc), error=str(exc))
 
         self._render_pool.submit(_runner)
 

@@ -80,6 +80,8 @@
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); font-weight: 600; }
     .btn-green { background: var(--accent-green); color: #052e16; }
+    .btn-danger { background: rgba(248, 113, 113, 0.14); color: var(--danger); border: 1px solid rgba(248, 113, 113, 0.45); font-weight: 600; }
+    .btn-danger:hover { background: rgba(248, 113, 113, 0.24); }
     .btn-sm { padding: 6px 11px; font-size: 12px; border-radius: 8px; }
     .btn-icon {
       background: var(--surface-2);
@@ -378,7 +380,8 @@
               <label class="check-row"><input type="checkbox" id="start-from-home" checked /> Start timeline from home base</label>
               <label class="check-row"><input type="checkbox" id="skip-home-photos" checked /> Skip photos at home base</label>
               <label class="check-row"><input type="checkbox" id="include-partners" /> Include partner photos (Immich)</label>
-              <label class="check-row hidden" id="nvenc-wrap"><input type="checkbox" id="use-nvenc" /> Hardware GPU encoding (NVENC)</label>
+              <label class="check-row"><input type="checkbox" id="use-gpu-webgl" checked /> GPU-accelerated 3D globe (WebGL)</label>
+              <label class="check-row hidden" id="nvenc-wrap"><input type="checkbox" id="use-nvenc" /> <span id="nvenc-label">Hardware video encoding</span></label>
             </div>
           </div>
         </div>
@@ -432,8 +435,12 @@
 
     <!-- STEP 3: Render Progress & Download -->
     <section class="panel hidden" id="step-3">
-      <h2>3. Render & Export</h2>
-      <div class="status-line" id="render-status">Queued…</div>
+      <div class="panel-head">
+        <h2>3. Render & Export</h2>
+        <button class="btn btn-danger btn-sm hidden" id="btn-cancel-render" type="button">Cancel Render</button>
+      </div>
+      <div class="status-line" id="render-status" style="margin-top: 0;">Queued…</div>
+      <div class="hint hidden" id="renderer-info"></div>
       <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
       <div id="result-area" class="hidden">
         <video id="video-preview" controls playsinline></video>
@@ -590,9 +597,15 @@ async function init() {
   if (caps.default_immich_url) {
     document.getElementById("immich-url").value = caps.default_immich_url;
   }
+  if (caps.gpu_webgl_default !== undefined) {
+    document.getElementById("use-gpu-webgl").checked = Boolean(caps.gpu_webgl_default);
+  }
   if (state.nvencAvailable) {
     document.getElementById("nvenc-wrap").classList.remove("hidden");
     document.getElementById("use-nvenc").checked = true;
+    if (caps.hardware_encoder) {
+      document.getElementById("nvenc-label").textContent = `Hardware video encoding (${caps.hardware_encoder})`;
+    }
   }
   if (state.desktopMode) {
     document.getElementById("btn-pick-input").classList.remove("hidden");
@@ -1139,7 +1152,8 @@ document.getElementById("btn-render").onclick = async () => {
       fps: parseInt(document.getElementById("fps").value, 10) || 60,
       duration_sec: parseFloat(document.getElementById("duration").value),
       output_dir: state.desktopMode ? (document.getElementById("output-dir").value.trim() || null) : null,
-      use_nvenc: state.nvencAvailable ? document.getElementById("use-nvenc").checked : null,
+      use_nvenc: state.nvencAvailable ? document.getElementById("use-nvenc").checked : false,
+      use_gpu_webgl: document.getElementById("use-gpu-webgl").checked,
     }),
   });
   if (!renderRes.ok) {
@@ -1149,14 +1163,32 @@ document.getElementById("btn-render").onclick = async () => {
 
   document.getElementById("step-3").classList.remove("hidden");
   document.getElementById("result-area").classList.add("hidden");
+  const cancelBtn = document.getElementById("btn-cancel-render");
+  cancelBtn.classList.remove("hidden");
+  cancelBtn.disabled = false;
+  cancelBtn.textContent = "Cancel Render";
+  const statusEl = document.getElementById("render-status");
+  statusEl.className = "status-line";
+  statusEl.textContent = "Queued…";
+  const infoEl = document.getElementById("renderer-info");
+  infoEl.classList.add("hidden");
+  infoEl.textContent = "";
+  document.getElementById("progress-fill").style.width = "2%";
+
   const ev = new EventSource(`/api/jobs/${state.jobId}/events`);
   ev.onmessage = (e) => {
     const j = JSON.parse(e.data);
-    document.getElementById("render-status").textContent = j.message || j.status;
+    statusEl.textContent = j.message || j.status;
+    if (j.renderer_summary) {
+      infoEl.textContent = j.renderer_summary;
+      infoEl.classList.remove("hidden");
+    }
     document.getElementById("progress-fill").style.width = `${Math.round((j.progress || 0) * 100)}%`;
     if (j.status === "done") {
       ev.close();
       btn.disabled = false;
+      cancelBtn.classList.add("hidden");
+      statusEl.className = "status-line ok";
       state.exportedPath = j.exported_path;
       document.getElementById("result-area").classList.remove("hidden");
       document.getElementById("video-preview").src = `/api/jobs/${state.jobId}/preview`;
@@ -1171,12 +1203,30 @@ document.getElementById("btn-render").onclick = async () => {
       if (state.source === "immich" && state.sessionId) {
         document.getElementById("btn-upload-immich").classList.remove("hidden");
       }
+    } else if (j.status === "cancelled") {
+      ev.close();
+      btn.disabled = false;
+      cancelBtn.classList.add("hidden");
+      statusEl.className = "status-line";
+      statusEl.textContent = "Render cancelled.";
+      document.getElementById("progress-fill").style.width = "0%";
     } else if (j.status === "error") {
       ev.close();
       btn.disabled = false;
-      document.getElementById("render-status").className = "status-line err";
+      cancelBtn.classList.add("hidden");
+      statusEl.className = "status-line err";
     }
   };
+};
+
+document.getElementById("btn-cancel-render").onclick = async () => {
+  if (!state.jobId) return;
+  const cancelBtn = document.getElementById("btn-cancel-render");
+  cancelBtn.disabled = true;
+  cancelBtn.textContent = "Cancelling…";
+  try {
+    await fetch(`/api/jobs/${state.jobId}/cancel`, { method: "POST" });
+  } catch (_) {}
 };
 
 document.getElementById("btn-upload-immich").onclick = async () => {

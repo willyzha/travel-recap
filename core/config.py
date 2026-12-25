@@ -98,6 +98,7 @@ class Config:
     intro_sec: float = 2.5
     outro_sec: float = 4.0
     use_nvenc: bool = False
+    use_gpu_webgl: Optional[bool] = None  # None = auto (D3D11 on Windows, Metal on macOS, EGL when use_nvenc on Linux)
     audio_path: Optional[Path] = None
     home_bases: List[HomeBase] = field(default_factory=lambda: list(DEFAULT_HOME_BASES))
     secondary_home_bases: List[HomeBase] = field(default_factory=list)
@@ -225,6 +226,11 @@ def load_config(env_path: Optional[Path] = None) -> Config:
         intro_sec=intro_sec,
         outro_sec=outro_sec,
         use_nvenc=_parse_bool(os.getenv("USE_NVENC"), default=False),
+        use_gpu_webgl=(
+            _parse_bool(os.getenv("USE_GPU_WEBGL"))
+            if os.getenv("USE_GPU_WEBGL", "").strip() != ""
+            else None
+        ),
         audio_path=audio_path,
         home_bases=_parse_home_bases(os.getenv("HOME_BASES_JSON")),
         auto_detect_home_base=_parse_bool(os.getenv("AUTO_DETECT_HOME_BASE"), default=False),

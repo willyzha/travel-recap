@@ -1,6 +1,12 @@
-# Travel Recap
+<p align="center">
+  <img src="docs/logo.png" alt="Travel Recap Logo" width="128" />
+</p>
 
-Turn a year of travel photos into a smooth 3D globe video — right on your own computer or home server, with no subscriptions and no cloud uploads.
+<h1 align="center">Travel Recap</h1>
+
+<p align="center">
+  Turn a year of travel photos into a smooth 3D globe video — right on your own computer or home server, with no subscriptions and no cloud uploads.
+</p>
 
 ![Travel Recap Themes Preview — Documentary Editorial and Ultra-Minimal Apple in Map-Only and Photo Modes](docs/preview.jpg)
 

@@ -13,6 +13,15 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def build() -> None:
     sep = ";" if os.name == "nt" else ":"
+    assets_dir = ROOT / "desktop" / "assets"
+    icon_args: list[str] = []
+    if os.name == "nt" and (assets_dir / "icon.ico").exists():
+        icon_args = ["--icon", str(assets_dir / "icon.ico")]
+    elif sys.platform == "darwin" and (assets_dir / "icon.icns").exists():
+        icon_args = ["--icon", str(assets_dir / "icon.icns")]
+    elif (assets_dir / "icon.png").exists():
+        icon_args = ["--icon", str(assets_dir / "icon.png")]
+
     cmd = [
         sys.executable,
         "-m",
@@ -24,6 +33,7 @@ def build() -> None:
         "--windowed",
         "--osx-bundle-identifier",
         "dev.wzhang.travelrecap",
+        *icon_args,
         f"--add-data={ROOT / 'core' / 'renderer'}{sep}core/renderer",
         f"--add-data={ROOT / 'web' / 'static'}{sep}web/static",
         "--collect-data",

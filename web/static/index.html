@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Travel Recap</title>
+  <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+  <link rel="icon" type="image/png" href="/logo.png" />
   <link rel="stylesheet" href="/vendor/fonts.css" />
   <style>
     :root {
@@ -28,7 +30,9 @@
       line-height: 1.45;
     }
     .wrap { max-width: 1080px; margin: 0 auto; padding: 36px 24px 84px; }
-    header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 32px; border-bottom: 1px solid var(--border); padding-bottom: 20px; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-bottom: 32px; border-bottom: 1px solid var(--border); padding-bottom: 20px; }
+    .brand { display: flex; align-items: center; gap: 16px; }
+    .brand-logo { width: 54px; height: 54px; object-fit: contain; flex-shrink: 0; }
     h1 { font-family: var(--serif); font-size: 38px; font-weight: 700; letter-spacing: -0.02em; }
     .tagline { color: var(--muted); font-size: 14px; margin-top: 4px; }
     .badge { font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; white-space: nowrap; }
@@ -197,9 +201,12 @@
 <body>
   <div class="wrap">
     <header>
-      <div>
-        <h1>Travel Recap</h1>
-        <p class="tagline">Turn your geotagged year in photos into a 3D globe film — local folders or Immich.</p>
+      <div class="brand">
+        <img class="brand-logo" src="/logo.png" alt="Travel Recap logo" />
+        <div>
+          <h1>Travel Recap</h1>
+          <p class="tagline">Turn your geotagged year in photos into a 3D globe film — local folders or Immich.</p>
+        </div>
       </div>
       <span class="badge" id="mode-badge">WEB</span>
     </header>

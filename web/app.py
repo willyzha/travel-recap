@@ -183,6 +183,22 @@ def index_page() -> HTMLResponse:
     return HTMLResponse(html_path.read_text(encoding="utf-8"))
 
 
+@app.get("/favicon.ico")
+def favicon() -> FileResponse:
+    ico = STATIC_DIR / "favicon.ico"
+    if not ico.exists():
+        raise HTTPException(status_code=404, detail="Favicon not found")
+    return FileResponse(ico, media_type="image/x-icon")
+
+
+@app.get("/logo.png")
+def app_logo() -> FileResponse:
+    png = STATIC_DIR / "logo.png"
+    if not png.exists():
+        raise HTTPException(status_code=404, detail="Logo not found")
+    return FileResponse(png, media_type="image/png")
+
+
 @app.get("/api/capabilities")
 def get_capabilities() -> Dict[str, Any]:
     return {

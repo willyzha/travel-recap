@@ -41,6 +41,13 @@ job_manager = JobManager(Path(JOBS_ROOT_ENV) if JOBS_ROOT_ENV else None)
 # Strictly in-memory Immich session store (never written to disk)
 _SESSIONS: Dict[str, Dict[str, Any]] = {}
 
+# In-memory desktop lifecycle tracker (prevents Edge/Chrome single-instance handoff from killing localhost server)
+DESKTOP_LIFECYCLE: Dict[str, Any] = {
+    "seen_client": False,
+    "last_heartbeat": 0.0,
+    "shutdown_requested_at": 0.0,
+}
+
 
 def _is_desktop_mode() -> bool:
     return os.getenv("DESKTOP_MODE", "0").strip().lower() in {"1", "true", "yes"}
@@ -132,6 +139,10 @@ if fonts_dir.exists():
 
 @app.get("/", response_class=HTMLResponse)
 def index_page() -> HTMLResponse:
+    if _is_desktop_mode():
+        DESKTOP_LIFECYCLE["seen_client"] = True
+        DESKTOP_LIFECYCLE["last_heartbeat"] = time.time()
+        DESKTOP_LIFECYCLE["shutdown_requested_at"] = 0.0
     html_path = STATIC_DIR / "index.html"
     if not html_path.exists():
         raise HTTPException(status_code=500, detail="Missing web/static/index.html")
@@ -539,4 +550,18 @@ def native_open_folder(req: NativeOpenRequest) -> Dict[str, Any]:
         subprocess.Popen(["explorer", f"/select,{target}"] if target.is_file() else ["explorer", str(folder)])
     else:
         subprocess.Popen(["xdg-open", str(folder)])
+    return {"ok": True}
+
+
+@app.post("/api/native/heartbeat")
+def native_heartbeat() -> Dict[str, Any]:
+    DESKTOP_LIFECYCLE["seen_client"] = True
+    DESKTOP_LIFECYCLE["last_heartbeat"] = time.time()
+    DESKTOP_LIFECYCLE["shutdown_requested_at"] = 0.0
+    return {"ok": True}
+
+
+@app.post("/api/native/shutdown")
+def native_shutdown() -> Dict[str, Any]:
+    DESKTOP_LIFECYCLE["shutdown_requested_at"] = time.time()
     return {"ok": True}

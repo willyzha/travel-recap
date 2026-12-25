@@ -74,6 +74,10 @@ class JobManager:
         with self._lock:
             return self._jobs.get(job_id)
 
+    def has_active_jobs(self) -> bool:
+        with self._lock:
+            return any(j.status in {"scanning", "queued", "rendering"} for j in self._jobs.values())
+
     def update(
         self,
         job_id: str,

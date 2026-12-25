@@ -17,7 +17,7 @@ def test_web_capabilities_and_city_search() -> None:
     resp = client.get("/api/capabilities")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["version"] == "0.1.3"
+    assert body["version"] == "0.1.4"
     assert body["default_home_base"]["name"] == "New York City, NY"
 
     cities = client.get("/api/cities?q=Paris").json()["cities"]
@@ -102,3 +102,19 @@ def test_desktop_windowed_none_stdio_and_uvicorn_config() -> None:
         cfg.configure_logging()
     finally:
         sys.stdout, sys.stderr = orig_out, orig_err
+
+
+def test_desktop_heartbeat_and_shutdown_lifecycle() -> None:
+    from web.app import DESKTOP_LIFECYCLE
+
+    client = TestClient(app)
+    assert client.post("/api/native/heartbeat").status_code == 200
+    assert DESKTOP_LIFECYCLE["seen_client"] is True
+    assert DESKTOP_LIFECYCLE["shutdown_requested_at"] == 0.0
+
+    assert client.post("/api/native/shutdown").status_code == 200
+    assert DESKTOP_LIFECYCLE["shutdown_requested_at"] > 0.0
+
+    # Simulated page reload cancels shutdown via fresh heartbeat
+    assert client.post("/api/native/heartbeat").status_code == 200
+    assert DESKTOP_LIFECYCLE["shutdown_requested_at"] == 0.0

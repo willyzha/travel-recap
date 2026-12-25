@@ -265,6 +265,14 @@ async function init() {
     document.getElementById("btn-pick-input").classList.remove("hidden");
     document.getElementById("output-dir-row").classList.remove("hidden");
     document.getElementById("output-dir").value = caps.default_output_dir || "";
+
+    // Keep local desktop backend alive while the window is open, and exit cleanly on close
+    const ping = () => fetch("/api/native/heartbeat", { method: "POST" }).catch(() => {});
+    ping();
+    setInterval(ping, 2000);
+    window.addEventListener("pagehide", () => {
+      if (navigator.sendBeacon) navigator.sendBeacon("/api/native/shutdown");
+    });
   }
 }
 

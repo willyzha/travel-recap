@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "travel-recap"
-version = "0.1.3"
+version = "0.1.4"
 description = "Self-hosted, photo-source-agnostic 3D globe Travel Recap video generator (Local Folders, Immich, Web Container & Desktop App)"
 readme = "README.md"
 license = { text = "MIT" }

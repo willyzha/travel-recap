@@ -150,7 +150,7 @@ def main() -> int:
         if root_dir not in sys.path:
             sys.path.insert(0, root_dir)
 
-    from web.app import app
+    from web.app import DESKTOP_LIFECYCLE, app, job_manager
 
     port = _find_free_port()
     base_url = f"http://127.0.0.1:{port}"
@@ -181,33 +181,50 @@ def main() -> int:
             server.should_exit = True
         return rc
 
+    profile_dir: Optional[str] = None
     browser_bin = _find_app_browser()
     if browser_bin:
-        # Dedicated ephemeral profile dir so `--app=` runs as a standalone process we can wait on cleanly
         profile_dir = tempfile.mkdtemp(prefix="travel_recap_ui_")
-        try:
-            cmd = [
-                browser_bin,
-                f"--app={base_url}/",
-                f"--user-data-dir={profile_dir}",
-                "--window-size=1140,860",
-                "--no-first-run",
-                "--no-default-browser-check",
-            ]
-            proc = subprocess.Popen(cmd)
-            proc.wait()
-        finally:
-            server.should_exit = True
-            shutil.rmtree(profile_dir, ignore_errors=True)
-        return 0
+        cmd = [
+            browser_bin,
+            f"--app={base_url}/",
+            f"--user-data-dir={profile_dir}",
+            "--window-size=1140,860",
+            "--no-first-run",
+            "--no-default-browser-check",
+        ]
+        # Do NOT call proc.wait(): on Windows, Edge/Chrome hands off to an existing background
+        # instance and exits the launcher PID immediately. Keep server alive via UI heartbeat instead.
+        subprocess.Popen(cmd)
+    else:
+        webbrowser.open(f"{base_url}/")
 
-    # Fallback: open default system browser and wait until Ctrl+C / shutdown
-    webbrowser.open(f"{base_url}/")
+    started_at = time.time()
     try:
         while t.is_alive():
             time.sleep(0.5)
+            now = time.time()
+            seen = bool(DESKTOP_LIFECYCLE.get("seen_client"))
+            last_hb = float(DESKTOP_LIFECYCLE.get("last_heartbeat") or 0.0)
+            shut_at = float(DESKTOP_LIFECYCLE.get("shutdown_requested_at") or 0.0)
+
+            if job_manager.has_active_jobs():
+                continue
+            if seen:
+                # Exit cleanly ~2.5s after window close (allowing F5 reloads to cancel shutdown)
+                # or after 15s of missed heartbeats
+                if (shut_at > 0.0 and now - shut_at >= 2.5) or (last_hb > 0.0 and now - last_hb >= 15.0):
+                    break
+            else:
+                # Generous 90s startup grace period in case browser takes a while to open
+                if now - started_at >= 90.0:
+                    break
     except KeyboardInterrupt:
+        pass
+    finally:
         server.should_exit = True
+        if profile_dir:
+            shutil.rmtree(profile_dir, ignore_errors=True)
     return 0
 
 

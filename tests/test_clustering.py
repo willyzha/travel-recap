@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.clustering import (
+    _lookup_major_city_offline,
     build_trip_data,
     build_trip_data_from_itinerary,
     cluster_points,
@@ -29,6 +30,9 @@ def _test_config() -> Config:
         title_text="2026 Travel Recap",
         subtitle_text="Willy",
         home_bases=list(DEFAULT_HOME_BASES),
+        min_cluster_photos=3,
+        min_trip_distance_km=0.0,
+        start_from_home_base=False,
         skip_home_base_photos=False,
     )
 
@@ -171,3 +175,28 @@ def test_map_only_no_photos_mode(tmp_path: Path) -> None:
     assert manual["show_photos"] is False
     assert manual["stops"][1]["skip_photo"] is True
     assert manual["stops"][1]["country_code"] == "JP"
+
+
+def test_metro_rollup_and_consecutive_same_city_merge() -> None:
+    # Metro rollup resolves immediate suburbs to major recognizable cities without swallowing distinct resorts
+    assert _lookup_major_city_offline(47.6769, -122.2060)["name"] == "Seattle"
+    assert _lookup_major_city_offline(36.0945, -115.1827)["name"] == "Las Vegas"
+    assert _lookup_major_city_offline(46.0207, 7.7491)["name"] == "Zermatt"
+    assert _lookup_major_city_offline(50.0946, -122.8897)["name"] == "Whistler"
+
+    # Consecutive stays in the same metro across a 6-day photo gap must merge into 1 stop
+    t0 = datetime(2026, 4, 1, 12, 0, tzinfo=timezone.utc)
+    pts = [
+        *[PhotoPoint(f"ny{i}", 40.7128, -74.0060, t0 + timedelta(hours=i)) for i in range(10)],
+        # First burst in Salt Lake City suburb (Millcreek)
+        *[PhotoPoint(f"slcA{i}", 40.6869, -111.8758, t0 + timedelta(days=5, hours=i)) for i in range(10)],
+        # Second burst 6 days later in downtown Salt Lake City (only ~8 km away, > 72h gap)
+        *[PhotoPoint(f"slcB{i}", 40.7608, -111.8910, t0 + timedelta(days=11, hours=i)) for i in range(10)],
+        *[PhotoPoint(f"nyB{i}", 40.7128, -74.0060, t0 + timedelta(days=15, hours=i)) for i in range(10)],
+    ]
+    cfg = Config(source="demo", year=2026, home_bases=list(DEFAULT_HOME_BASES))
+    data = build_trip_data(pts, cfg)
+    labels = [s["label"] for s in data["stops"]]
+    assert labels == ["New York City, NY", "Salt Lake City, UT", "New York City, NY"]
+    assert data["stops"][1]["photo_count"] == 20
+    assert data["stops"][1]["uid"]

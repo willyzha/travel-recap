@@ -17,7 +17,7 @@ def test_web_capabilities_and_city_search() -> None:
     resp = client.get("/api/capabilities")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["version"] == "0.1.4"
+    assert body["version"] == "0.1.5"
     assert body["default_home_base"]["name"] == "New York City, NY"
 
     cities = client.get("/api/cities?q=Paris").json()["cities"]
@@ -51,9 +51,10 @@ def test_web_scan_edit_and_download_flow(tmp_path: Path) -> None:
         assert len(stops) >= 4
         assert payload["trip_data"]["units"] == "mi"
 
-        # Inline edit: rename stop #2 and switch mode to train
+        # Inline edit: rename stop #2, switch mode to train, AND insert a brand-new manual stop
         edits = [
             {
+                "uid": s["uid"],
                 "index": s["index"],
                 "label": "Boston Harbor, MA" if s["index"] == 1 else s["label"],
                 "transport_mode": "train" if s["index"] == 1 else s["transport_mode"],
@@ -62,16 +63,75 @@ def test_web_scan_edit_and_download_flow(tmp_path: Path) -> None:
             }
             for s in stops
         ]
+        # Insert a manual stop in Zurich right after stop #3
+        edits.insert(
+            3,
+            {
+                "uid": None,
+                "index": None,
+                "label": "Zurich, Switzerland",
+                "start_date": "2026-04-12",
+                "transport_mode": "auto",
+                "skip_photo": False,
+                "deleted": False,
+            },
+        )
         upd_resp = client.put(
             f"/api/jobs/{job_id}/itinerary",
             json={"title": "2026, Mapped", "units": "mi", "stops": edits},
         )
-        assert upd_resp.status_code == 200
+        assert upd_resp.status_code == 200, upd_resp.text
         updated = upd_resp.json()["trip_data"]
         assert updated["title"] == "2026, Mapped"
+        assert len(updated["stops"]) == len(stops) + 1
         assert updated["stops"][1]["label"] == "Boston Harbor, MA"
         assert updated["stops"][1]["transport_mode"] == "train"
+        assert updated["stops"][3]["label"] == "Zurich, Switzerland"
         assert updated["summary"]["total_trains"] >= 1
+
+        # Candidate photo picker: fetch candidates, pick another photo, upload a custom photo, and skip
+        cands_resp = client.get(f"/api/jobs/{job_id}/stops/1/candidates")
+        assert cands_resp.status_code == 200
+        cands = cands_resp.json()["candidates"]
+        assert len(cands) >= 2
+        cand_img = client.get(cands[0]["url"])
+        assert cand_img.status_code == 200
+        assert cand_img.headers["content-type"] == "image/jpeg"
+
+        pick_resp = client.post(
+            f"/api/jobs/{job_id}/stops/1/photo",
+            json={"asset_id": cands[-1]["id"]},
+        )
+        assert pick_resp.status_code == 200
+        assert pick_resp.json()["stop"]["hero_photo_id"] == cands[-1]["id"]
+
+        # Upload a custom image (base64 PNG -> normalized JPEG)
+        import base64, io
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (64, 48), (120, 180, 220)).save(buf, format="PNG")
+        b64_data = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+        up_resp = client.post(
+            f"/api/jobs/{job_id}/stops/3/photo",
+            json={"upload_filename": "matterhorn.png", "upload_base64": b64_data},
+        )
+        assert up_resp.status_code == 200, up_resp.text
+        up_stop = up_resp.json()["stop"]
+        assert up_stop["skip_photo"] is False
+        assert up_stop["hero_photo_path"].startswith("assets/photos/custom_")
+        fname = up_stop["hero_photo_path"].split("/")[-1]
+        assert client.get(f"/api/jobs/{job_id}/photos/{fname}").status_code == 200
+
+        # Skip photo on stop #3
+        skip_resp = client.post(f"/api/jobs/{job_id}/stops/3/photo", json={"skip_photo": True})
+        assert skip_resp.status_code == 200
+        assert skip_resp.json()["stop"]["skip_photo"] is True
+
+        # Reset restores original auto-scanned itinerary
+        rst_resp = client.post(f"/api/jobs/{job_id}/reset")
+        assert rst_resp.status_code == 200
+        assert len(rst_resp.json()["trip_data"]["stops"]) == len(stops)
 
         # Verify MP4 download endpoint serves a rendered video cleanly
         job = job_manager.get_job(job_id)

@@ -32,11 +32,11 @@ class HomeBase:
     name: str
     lat: float
     lon: float
-    radius_km: float = 35.0
+    radius_km: float = 55.0
 
 
 DEFAULT_HOME_BASES: List[HomeBase] = [
-    HomeBase(name="New York City, NY", lat=40.7128, lon=-74.0060, radius_km=35.0),
+    HomeBase(name="New York City, NY", lat=40.7128, lon=-74.0060, radius_km=55.0),
 ]
 
 
@@ -74,7 +74,7 @@ def _parse_home_bases(raw: Optional[str]) -> List[HomeBase]:
                 name=str(item["name"]),
                 lat=float(item["lat"]),
                 lon=float(item["lon"]),
-                radius_km=float(item.get("radius_km", 35.0)),
+                radius_km=float(item.get("radius_km", 55.0)),
             )
         )
     return bases
@@ -100,12 +100,14 @@ class Config:
     use_nvenc: bool = False
     audio_path: Optional[Path] = None
     home_bases: List[HomeBase] = field(default_factory=lambda: list(DEFAULT_HOME_BASES))
+    secondary_home_bases: List[HomeBase] = field(default_factory=list)
     auto_detect_home_base: bool = False
-    cluster_distance_km: float = 30.0
-    cluster_time_hours: float = 48.0
-    min_cluster_photos: int = 3
-    min_trip_distance_km: float = 0.0
-    start_from_home_base: bool = False
+    home_base_radius_km: float = 55.0
+    cluster_distance_km: float = 75.0
+    cluster_time_hours: float = 72.0
+    min_cluster_photos: int = 8
+    min_trip_distance_km: float = 200.0
+    start_from_home_base: bool = True
     flight_threshold_km: float = 500.0
     photo_people_mode: str = "any"  # "any" | "me" | "no_people"
     person_name: str = ""
@@ -226,11 +228,12 @@ def load_config(env_path: Optional[Path] = None) -> Config:
         audio_path=audio_path,
         home_bases=_parse_home_bases(os.getenv("HOME_BASES_JSON")),
         auto_detect_home_base=_parse_bool(os.getenv("AUTO_DETECT_HOME_BASE"), default=False),
-        cluster_distance_km=float(os.getenv("CLUSTER_DISTANCE_KM", "30")),
-        cluster_time_hours=float(os.getenv("CLUSTER_TIME_HOURS", "48")),
-        min_cluster_photos=int(os.getenv("MIN_CLUSTER_PHOTOS", "3")),
-        min_trip_distance_km=float(os.getenv("MIN_TRIP_DISTANCE_KM", "0")),
-        start_from_home_base=_parse_bool(os.getenv("START_FROM_HOME_BASE"), default=False),
+        home_base_radius_km=float(os.getenv("HOME_BASE_RADIUS_KM", "55")),
+        cluster_distance_km=float(os.getenv("CLUSTER_DISTANCE_KM", "75")),
+        cluster_time_hours=float(os.getenv("CLUSTER_TIME_HOURS", "72")),
+        min_cluster_photos=int(os.getenv("MIN_CLUSTER_PHOTOS", "8")),
+        min_trip_distance_km=float(os.getenv("MIN_TRIP_DISTANCE_KM", "200")),
+        start_from_home_base=_parse_bool(os.getenv("START_FROM_HOME_BASE"), default=True),
         flight_threshold_km=float(os.getenv("FLIGHT_THRESHOLD_KM", "500")),
         photo_people_mode=people_mode,
         person_name=person_name,

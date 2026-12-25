@@ -6,6 +6,8 @@ import json
 import math
 import shutil
 import subprocess
+import unicodedata
+import uuid
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
@@ -121,7 +123,7 @@ def _lookup_major_city_offline(lat: float, lon: float) -> Optional[Dict[str, Any
         max_pull_km = min(42.0, max(8.0, 8.0 + 10.0 * math.log10(max(5000, pop) / 5000.0)))
         if d_km > max_pull_km:
             continue
-        score = (pop ** 0.75) / ((d_km + 4.0) ** 1.6)
+        score = (pop ** 0.85) / ((d_km + 10.0) ** 1.45)
         if score > best_score:
             best_score = score
             best_city = c
@@ -129,15 +131,22 @@ def _lookup_major_city_offline(lat: float, lon: float) -> Optional[Dict[str, Any
     return best_city
 
 
+def _fold_text(text: str) -> str:
+    """Accent-insensitive lowercase folding (e.g. 'Zürich' -> 'zurich', 'Montréal' -> 'montreal')."""
+    nfkd = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower().strip()
+
+
 def search_cities_offline(query: str, limit: int = 8) -> List[Dict[str, Any]]:
     """Fast offline GeoNames city search for Web/Desktop home-base autocomplete."""
-    q = query.strip().lower()
+    q = _fold_text(query)
     if len(q) < 2:
         return []
     matches: List[Tuple[int, Dict[str, Any]]] = []
     for c in _get_geo_index()["cities"]:
         name = str(c.get("name") or "")
-        if q not in name.lower():
+        folded_name = _fold_text(name)
+        if q not in folded_name:
             continue
         cc = str(c.get("countrycode") or "").upper()
         adm1 = str(c.get("admin1code") or "").strip()
@@ -149,7 +158,7 @@ def search_cities_offline(query: str, limit: int = 8) -> List[Dict[str, Any]]:
             label = f"{name}, {_country_label(cc)}"
         pop = int(c.get("population") or 0)
         # Prefer prefix matches
-        rank = pop + (50_000_000 if name.lower().startswith(q) else 0)
+        rank = pop + (50_000_000 if folded_name.startswith(q) else 0)
         matches.append(
             (
                 rank,
@@ -173,7 +182,7 @@ def search_cities_offline(query: str, limit: int = 8) -> List[Dict[str, Any]]:
     return out
 
 
-def detect_primary_home_base(points: Sequence[PhotoPoint], radius_km: float = 35.0) -> Optional[HomeBase]:
+def detect_primary_home_base(points: Sequence[PhotoPoint], radius_km: float = 55.0) -> Optional[HomeBase]:
     """Automatically detect a user's primary home base from their GPS photo history.
 
     Scores coarse ~40 km spatial buckets by number of distinct calendar months present
@@ -272,8 +281,7 @@ def _merge_adjacent_clusters(
             p_lat, p_lon = prev.centroid
             c_lat, c_lon = cluster.centroid
             dist_km = haversine_km(p_lat, p_lon, c_lat, c_lon)
-            dt_sec = (cluster.start_time - prev.end_time).total_seconds()
-            if dist_km <= cluster_distance_km and dt_sec <= max_delta_sec:
+            if dist_km <= cluster_distance_km:
                 prev.points.extend(cluster.points)
                 continue
 
@@ -643,9 +651,15 @@ def build_trip_data(
     sorted_all = sorted(points, key=lambda p: (p.timestamp, p.id))
     home_bases = list(config.home_bases)
     if config.auto_detect_home_base and sorted_all:
-        detected = detect_primary_home_base(sorted_all)
+        detected = detect_primary_home_base(sorted_all, radius_km=config.home_base_radius_km)
         if detected is not None:
             home_bases = [detected]
+    if config.secondary_home_bases:
+        existing_names = {hb.name.lower() for hb in home_bases}
+        for shb in config.secondary_home_bases:
+            if shb.name.lower() not in existing_names:
+                home_bases.append(shb)
+                existing_names.add(shb.name.lower())
 
     clusters = cluster_points(
         points=sorted_all,
@@ -740,6 +754,7 @@ def build_trip_data(
         photo_rel = photo_paths.get(hero.id, "") if (photo_paths and hero) else ""
         stops.append(
             {
+                "uid": uuid.uuid4().hex[:10],
                 "index": idx,
                 "label": geo["label"],
                 "city": geo["city"],
@@ -1446,16 +1461,16 @@ def _resolve_stop_coords(
                 lat, lon = hb.lat, hb.lon
                 break
     if lat is None or lon is None:
-        target_city = low.split(",")[0].strip()
-        target_region = low.split(",")[1].strip() if "," in low else ""
+        target_city = _fold_text(low.split(",")[0])
+        target_region = _fold_text(low.split(",")[1]) if "," in low else ""
         best_match = None
         best_pop = -1
         for c in _get_geo_index()["cities"]:
-            if str(c.get("name", "")).lower() != target_city:
+            if _fold_text(str(c.get("name", ""))) != target_city:
                 continue
             cc_c = str(c.get("countrycode", "")).upper()
-            adm1_c = str(c.get("admin1code", "")).lower()
-            country_c = _country_label(cc_c).lower()
+            adm1_c = _fold_text(str(c.get("admin1code", "")))
+            country_c = _fold_text(_country_label(cc_c))
             if target_region and target_region not in {adm1_c, cc_c.lower(), country_c}:
                 continue
             pop = int(c.get("population") or 0)
@@ -1572,6 +1587,7 @@ def build_trip_data_from_itinerary(
 
         stops.append(
             {
+                "uid": uuid.uuid4().hex[:10],
                 "index": idx,
                 "label": label,
                 "city": city,
@@ -1641,6 +1657,7 @@ def run_stage1(
     title_override: Optional[str] = None,
     provider: Optional[PhotoProvider] = None,
     progress_cb: Optional[Callable[[str, float], None]] = None,
+    out_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Run Stage 1 with any PhotoProvider and write data/trip_data.json."""
     config.ensure_dirs()
@@ -1683,6 +1700,11 @@ def run_stage1(
             progress_cb("Exporting hero thumbnails...", 0.90)
         download_hero_photos(trip_data, config, prov)
         generate_hero_contact_sheet(trip_data, config)
+
+    if out_context is not None:
+        out_context["provider"] = prov
+        out_context["points"] = points
+        out_context["raw_stops"] = trip_data.get("stops", [])
 
     clean_data = dict(trip_data)
     clean_data["stops"] = [

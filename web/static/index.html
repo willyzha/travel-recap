@@ -15,6 +15,7 @@
       --muted: #a19b92;
       --accent: #e8844c;
       --accent-green: #49b88e;
+      --danger: #f87171;
       --serif: "Playfair Display", Georgia, serif;
       --sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
     }
@@ -26,19 +27,22 @@
       min-height: 100vh;
       line-height: 1.45;
     }
-    .wrap { max-width: 980px; margin: 0 auto; padding: 36px 24px 84px; }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 36px 24px 84px; }
     header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 32px; border-bottom: 1px solid var(--border); padding-bottom: 20px; }
     h1 { font-family: var(--serif); font-size: 38px; font-weight: 700; letter-spacing: -0.02em; }
     .tagline { color: var(--muted); font-size: 14px; margin-top: 4px; }
-    .badge { font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; }
+    .badge { font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; padding: 5px 12px; white-space: nowrap; }
     .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 24px; margin-bottom: 20px; }
     .panel h2 { font-family: var(--serif); font-size: 22px; margin-bottom: 16px; }
+    .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+    .panel-head h2 { margin-bottom: 0; }
     .tabs { display: flex; gap: 8px; margin-bottom: 18px; }
     .tab { background: var(--surface-2); color: var(--muted); border: 1px solid var(--border); border-radius: 10px; padding: 9px 16px; font-family: var(--sans); font-size: 14px; font-weight: 600; cursor: pointer; }
     .tab.active { background: var(--text); color: #111318; border-color: var(--text); }
     .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
     .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; }
-    label { display: block; font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); margin-bottom: 6px; }
+    label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.11em; color: var(--muted); margin-bottom: 6px; }
+    .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
     input, select {
       width: 100%;
       background: var(--surface-2);
@@ -49,38 +53,145 @@
       font-family: var(--sans);
       font-size: 14px;
     }
-    .row { display: flex; gap: 10px; align-items: center; }
+    input[type="checkbox"] { width: auto; accent-color: var(--accent); cursor: pointer; }
+    .check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; text-transform: none; letter-spacing: 0; margin-bottom: 0; }
+    .checks-wrap { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 14px; }
+    .row { display: flex; gap: 8px; align-items: center; }
     .btn {
       background: var(--accent);
       color: #111318;
       border: none;
       border-radius: 10px;
-      padding: 11px 20px;
+      padding: 10px 18px;
       font-family: var(--sans);
       font-size: 14px;
       font-weight: 700;
       cursor: pointer;
       white-space: nowrap;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
     }
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-    .btn-ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+    .btn-ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); font-weight: 600; }
     .btn-green { background: var(--accent-green); color: #052e16; }
+    .btn-sm { padding: 6px 11px; font-size: 12px; border-radius: 8px; }
+    .btn-icon {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      width: 28px;
+      height: 28px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 14px;
+      line-height: 1;
+    }
+    .btn-icon:hover { background: rgba(251, 247, 239, 0.12); }
+    .btn-icon.danger:hover { background: rgba(248, 113, 113, 0.2); border-color: var(--danger); color: var(--danger); }
     .hidden { display: none !important; }
     .status-line { font-size: 13px; color: var(--muted); margin-top: 10px; }
     .status-line.ok { color: var(--accent-green); }
-    .status-line.err { color: #f87171; }
-    .stops-table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
-    .stops-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); padding: 8px; border-bottom: 1px solid var(--border); }
-    .stops-table td { padding: 8px; border-bottom: 1px solid rgba(251,247,239,0.06); vertical-align: middle; }
-    .thumb { width: 64px; height: 48px; object-fit: cover; border-radius: 6px; background: #222; display: block; }
+    .status-line.err { color: var(--danger); }
+
+    /* Advanced Options Disclosure */
+    details.advanced-box {
+      margin-top: 18px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.02);
+      padding: 12px 16px;
+    }
+    details.advanced-box summary {
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      list-style: none;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    details.advanced-box summary::-webkit-details-marker { display: none; }
+    details.advanced-box summary::after { content: "▾"; color: var(--muted); font-size: 14px; transition: transform 0.15s; }
+    details.advanced-box[open] summary::after { transform: rotate(180deg); }
+    .advanced-body { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+    .chip-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--surface-2); border: 1px solid var(--border);
+      border-radius: 999px; padding: 4px 10px; font-size: 12px;
+    }
+    .chip button { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 14px; line-height: 1; }
+    .chip button:hover { color: var(--danger); }
+
+    /* Stops Table */
+    .table-wrap { overflow-x: auto; margin-top: 12px; }
+    .stops-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .stops-table th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.11em; color: var(--muted); padding: 8px 6px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    .stops-table td { padding: 8px 6px; border-bottom: 1px solid rgba(251,247,239,0.06); vertical-align: middle; }
+    .stops-table input, .stops-table select { padding: 7px 9px; font-size: 13px; border-radius: 8px; }
+    .stops-table input[type="date"] { width: 136px; }
+    .dist-sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
+    .home-pill { display: inline-block; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); border: 1px solid rgba(232, 132, 76, 0.35); border-radius: 999px; padding: 1px 6px; margin-top: 3px; }
+    .thumb-btn {
+      padding: 0; border: 1px solid var(--border); border-radius: 7px; overflow: hidden;
+      background: var(--surface-2); cursor: pointer; width: 68px; height: 50px;
+      display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .thumb-btn:hover { border-color: var(--accent); }
+    .thumb-btn img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .thumb-empty { font-size: 11px; color: var(--muted); }
+    .order-cell { display: flex; align-items: center; gap: 4px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .order-arrows { display: flex; flex-direction: column; gap: 2px; }
+    .order-arrows button {
+      background: var(--surface-2); color: var(--muted); border: 1px solid var(--border);
+      border-radius: 4px; width: 20px; height: 15px; font-size: 9px; line-height: 1; cursor: pointer;
+    }
+    .order-arrows button:hover { color: var(--text); border-color: var(--accent); }
+
     .progress-bar { width: 100%; height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin: 14px 0; }
     .progress-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.25s ease; }
     video { width: 100%; max-height: 520px; border-radius: 12px; background: #000; margin-top: 16px; }
-    .actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 18px; }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 18px; align-items: center; }
     .city-suggestions { position: relative; }
-    .city-list { position: absolute; left: 0; right: 0; top: 100%; background: #1f222a; border: 1px solid var(--border); border-radius: 10px; z-index: 20; max-height: 200px; overflow-y: auto; }
+    .city-list { position: absolute; left: 0; right: 0; top: 100%; background: #1f222a; border: 1px solid var(--border); border-radius: 10px; z-index: 40; max-height: 210px; overflow-y: auto; box-shadow: 0 12px 28px rgba(0,0,0,0.45); }
     .city-list div { padding: 9px 12px; cursor: pointer; font-size: 13px; }
     .city-list div:hover { background: rgba(251,247,239,0.08); }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(4px);
+      display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 100;
+    }
+    .modal {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+      width: 100%; max-width: 760px; max-height: 88vh; display: flex; flex-direction: column; overflow: hidden;
+    }
+    .modal.modal-sm { max-width: 520px; }
+    .modal-head {
+      padding: 18px 22px; border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    }
+    .modal-head h3 { font-family: var(--serif); font-size: 20px; }
+    .modal-body { padding: 20px 22px; overflow-y: auto; }
+    .modal-foot { padding: 14px 22px; border-top: 1px solid var(--border); display: flex; justify-content: flex-end; gap: 10px; }
+    .photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; margin-top: 14px; }
+    .photo-tile {
+      position: relative; border-radius: 10px; overflow: hidden; border: 2px solid transparent;
+      background: var(--surface-2); aspect-ratio: 4/3; cursor: pointer; padding: 0;
+    }
+    .photo-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .photo-tile:hover { border-color: rgba(232, 132, 76, 0.7); }
+    .photo-tile.selected { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(232, 132, 76, 0.35); }
+    .photo-tile .sel-tag {
+      position: absolute; top: 6px; right: 6px; background: var(--accent); color: #111318;
+      font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 999px;
+    }
   </style>
 </head>
 <body>
@@ -178,14 +289,93 @@
         </div>
         <div>
           <label>Duration (seconds)</label>
-          <input id="duration" type="number" value="40" min="15" max="120" />
+          <input id="duration" type="number" value="40" min="15" max="180" />
         </div>
         <div class="city-suggestions">
-          <label>Home Base (leave blank to auto-detect)</label>
+          <label>Home Base (blank = auto-detect)</label>
           <input id="home-city" placeholder="Auto-detect from photos" autocomplete="off" />
           <div class="city-list hidden" id="city-list"></div>
         </div>
       </div>
+
+      <!-- Advanced Options -->
+      <details class="advanced-box" id="advanced-options">
+        <summary>Advanced Options — Trip Sensitivity, Secondary Hubs & Photo Filter</summary>
+        <div class="advanced-body">
+          <div class="grid-3">
+            <div>
+              <label>Trip Detail Preset</label>
+              <select id="detail-preset">
+                <option value="major" selected>Major Trips (Recommended)</option>
+                <option value="balanced">Balanced (Weekend Trips)</option>
+                <option value="detailed">Detailed (Include Day Trips)</option>
+                <option value="custom">Custom</option>
+              </select>
+              <div class="hint">Controls how suburbs & short drives are grouped.</div>
+            </div>
+            <div>
+              <label>Home Base Radius (km)</label>
+              <input id="home-radius-km" type="number" value="55" min="5" max="200" step="5" />
+              <div class="hint">Absorbs local suburbs & nearby errands.</div>
+            </div>
+            <div>
+              <label>City Merge Radius (km)</label>
+              <input id="cluster-dist-km" type="number" value="75" min="5" max="300" step="5" />
+              <div class="hint">Merges nearby suburbs / same-island stops.</div>
+            </div>
+            <div>
+              <label>Min Photos per Stop</label>
+              <input id="min-photos" type="number" value="8" min="1" max="100" step="1" />
+              <div class="hint">Drops brief layovers & gas stops.</div>
+            </div>
+            <div>
+              <label>Min Trip Distance from Home (km)</label>
+              <input id="min-trip-km" type="number" value="200" min="0" max="2000" step="25" />
+              <div class="hint">Set 0 to include all local trips.</div>
+            </div>
+            <div>
+              <label>Flight Distance Threshold (km)</label>
+              <input id="flight-thresh-km" type="number" value="500" min="100" max="3000" step="50" />
+              <div class="hint">Legs longer than this default to Flight.</div>
+            </div>
+            <div>
+              <label>Photo Subject Filter</label>
+              <select id="people-mode">
+                <option value="any" selected>Any Photo (Default)</option>
+                <option value="no_people">Scenic Only (No People)</option>
+                <option value="me">Photos With Me (Immich Faces)</option>
+              </select>
+            </div>
+            <div id="person-name-wrap" class="hidden">
+              <label>Person Name (Immich Face)</label>
+              <input id="person-name" placeholder="e.g. Willy" />
+            </div>
+            <div>
+              <label>Frame Rate (FPS)</label>
+              <select id="fps">
+                <option value="60" selected>60 fps (Ultra Smooth)</option>
+                <option value="30">30 fps (Faster Render)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid-2" style="margin-top: 14px;">
+            <div class="city-suggestions">
+              <label>Secondary Home Base / Frequent Hub (optional)</label>
+              <input id="secondary-city" placeholder="e.g. Salt Lake City, UT (press to add)" autocomplete="off" />
+              <div class="city-list hidden" id="secondary-city-list"></div>
+              <div class="chip-list" id="secondary-chips"></div>
+              <div class="hint">Collapses suburbs around a second frequent city & skips return-leg photos there.</div>
+            </div>
+            <div class="checks-wrap" style="align-content: center;">
+              <label class="check-row"><input type="checkbox" id="start-from-home" checked /> Start timeline from home base</label>
+              <label class="check-row"><input type="checkbox" id="skip-home-photos" checked /> Skip photos at home base</label>
+              <label class="check-row"><input type="checkbox" id="include-partners" /> Include partner photos (Immich)</label>
+              <label class="check-row hidden" id="nvenc-wrap"><input type="checkbox" id="use-nvenc" /> Hardware GPU encoding (NVENC)</label>
+            </div>
+          </div>
+        </div>
+      </details>
 
       <div id="output-dir-row" class="hidden" style="margin-top: 14px;">
         <label>Output Video Folder</label>
@@ -203,23 +393,33 @@
 
     <!-- STEP 2: Review & Edit Itinerary -->
     <section class="panel hidden" id="step-2">
-      <h2>2. Review & Refine Stops</h2>
-      <div class="status-line" id="summary-line"></div>
-      <table class="stops-table">
-        <thead>
-          <tr>
-            <th>#</th>
-            <th>Dates</th>
-            <th>Location Name</th>
-            <th>Transit</th>
-            <th>Photo</th>
-            <th>Remove</th>
-          </tr>
-        </thead>
-        <tbody id="stops-body"></tbody>
-      </table>
+      <div class="panel-head">
+        <h2>2. Review & Refine Stops</h2>
+        <div class="row">
+          <button class="btn btn-ghost btn-sm" id="btn-add-stop" type="button">+ Add Stop</button>
+          <button class="btn btn-ghost btn-sm" id="btn-apply-edits" type="button">Recalculate Stats</button>
+          <button class="btn btn-ghost btn-sm" id="btn-reset-stops" type="button">Reset Auto-Scan</button>
+        </div>
+      </div>
+      <div class="status-line" id="summary-line" style="margin-top: 0;"></div>
+      <div class="table-wrap">
+        <table class="stops-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Date</th>
+              <th>Location Name</th>
+              <th>Transit</th>
+              <th>Photo</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="stops-body"></tbody>
+        </table>
+      </div>
       <div class="actions">
         <button class="btn" id="btn-render" type="button">Generate Video →</button>
+        <span class="status-line" id="edit-status" style="margin-top: 0;"></span>
       </div>
     </section>
 
@@ -240,33 +440,158 @@
     </section>
   </div>
 
+  <!-- INSERT STOP MODAL -->
+  <div class="modal-backdrop hidden" id="insert-modal">
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <h3 id="insert-modal-title">Add Stop</h3>
+        <button class="btn-icon" type="button" id="btn-close-insert">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="city-suggestions">
+          <label>City or Place Name</label>
+          <input id="ins-label" placeholder="Search city (e.g. Salt Lake City, Maui, Tokyo)…" autocomplete="off" />
+          <div class="city-list hidden" id="ins-city-list"></div>
+          <div class="hint">Pick from offline city list or enter custom coordinates below.</div>
+        </div>
+        <div class="grid-2" style="margin-top: 14px;">
+          <div>
+            <label>Date</label>
+            <input id="ins-date" type="date" />
+          </div>
+          <div>
+            <label>Transit Mode</label>
+            <select id="ins-mode">
+              <option value="auto" selected>Auto (by distance)</option>
+              <option value="flight">Flight</option>
+              <option value="drive">Roadtrip</option>
+              <option value="train">Train</option>
+            </select>
+          </div>
+        </div>
+        <div style="margin-top: 14px;">
+          <label class="check-row"><input type="checkbox" id="ins-show-photo" checked /> Automatically match a photo from this trip</label>
+        </div>
+        <details style="margin-top: 14px;">
+          <summary style="cursor:pointer; font-size:12px; color:var(--muted);">Custom Coordinates (optional — auto-filled when selecting a city)</summary>
+          <div class="grid-2" style="margin-top: 10px;">
+            <div>
+              <label>Latitude</label>
+              <input id="ins-lat" type="number" step="0.0001" placeholder="e.g. 40.7608" />
+            </div>
+            <div>
+              <label>Longitude</label>
+              <input id="ins-lon" type="number" step="0.0001" placeholder="e.g. -111.8910" />
+            </div>
+          </div>
+        </details>
+        <div class="status-line err hidden" id="ins-error"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost btn-sm" type="button" id="btn-cancel-insert">Cancel</button>
+        <button class="btn btn-sm" type="button" id="btn-confirm-insert">Insert Stop</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PHOTO PICKER MODAL -->
+  <div class="modal-backdrop hidden" id="photo-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="photo-modal-title">Choose Highlight Photo</h3>
+        <button class="btn-icon" type="button" id="btn-close-photo">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="row" style="justify-content: space-between; flex-wrap: wrap;">
+          <div class="row">
+            <button class="btn btn-sm" type="button" id="btn-upload-photo">Upload Custom Photo…</button>
+            <input type="file" id="photo-upload-input" accept="image/*,.heic,.heif" class="hidden" />
+            <button class="btn btn-ghost btn-sm" type="button" id="btn-skip-photo">No Photo (Skip)</button>
+          </div>
+          <span class="status-line" id="photo-modal-status" style="margin-top: 0;"></span>
+        </div>
+        <div class="photo-grid" id="photo-grid"></div>
+      </div>
+    </div>
+  </div>
+
 <script>
+const PRESETS = {
+  major:    { homeRadius: 55, clusterDist: 75, minPhotos: 8, minTrip: 200, flightThresh: 500 },
+  balanced: { homeRadius: 45, clusterDist: 50, minPhotos: 5, minTrip: 100, flightThresh: 500 },
+  detailed: { homeRadius: 30, clusterDist: 30, minPhotos: 3, minTrip: 0,   flightThresh: 500 },
+};
+
 const state = {
   source: "local",
   sessionId: null,
   jobId: null,
   tripData: null,
   homeBase: null,
+  secondaryBases: [],
   desktopMode: false,
+  nvencAvailable: false,
   exportedPath: null,
+  insertAfterIndex: -1,
+  photoModalStopIdx: -1,
+  thumbCacheBust: 0,
 };
+
+function escAttr(s) {
+  return String(s || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+}
+
+function wireCityAutocomplete(inputEl, listEl, onSelect) {
+  let timer = null;
+  inputEl.addEventListener("input", (e) => {
+    clearTimeout(timer);
+    const q = e.target.value.trim();
+    if (q.length < 2) { listEl.classList.add("hidden"); return; }
+    timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/cities?q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        listEl.innerHTML = "";
+        for (const c of (data.cities || [])) {
+          const d = document.createElement("div");
+          d.textContent = c.label;
+          d.onclick = () => {
+            onSelect(c);
+            listEl.classList.add("hidden");
+          };
+          listEl.appendChild(d);
+        }
+        listEl.classList.toggle("hidden", !listEl.children.length);
+      } catch (_) {}
+    }, 170);
+  });
+  document.addEventListener("click", (ev) => {
+    if (!inputEl.contains(ev.target) && !listEl.contains(ev.target)) {
+      listEl.classList.add("hidden");
+    }
+  });
+}
 
 async function init() {
   const res = await fetch("/api/capabilities");
   const caps = await res.json();
   state.desktopMode = Boolean(caps.desktop_mode);
+  state.nvencAvailable = Boolean(caps.nvenc_available);
   document.getElementById("mode-badge").textContent = state.desktopMode
     ? `DESKTOP · v${caps.version}`
     : (caps.nvenc_available ? `GPU WEB · v${caps.version}` : `WEB · v${caps.version}`);
   if (caps.default_immich_url) {
     document.getElementById("immich-url").value = caps.default_immich_url;
   }
+  if (state.nvencAvailable) {
+    document.getElementById("nvenc-wrap").classList.remove("hidden");
+    document.getElementById("use-nvenc").checked = true;
+  }
   if (state.desktopMode) {
     document.getElementById("btn-pick-input").classList.remove("hidden");
     document.getElementById("output-dir-row").classList.remove("hidden");
     document.getElementById("output-dir").value = caps.default_output_dir || "";
 
-    // Keep local desktop backend alive while the window is open, and exit cleanly on close
     const ping = () => fetch("/api/native/heartbeat", { method: "POST" }).catch(() => {});
     ping();
     setInterval(ping, 2000);
@@ -276,6 +601,7 @@ async function init() {
   }
 }
 
+// Source tabs
 document.querySelectorAll(".tab").forEach((btn) => {
   btn.onclick = () => {
     document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
@@ -293,7 +619,75 @@ document.getElementById("year").oninput = (e) => {
   }
 };
 
-// Native OS folder pickers when running as Desktop app
+// Advanced presets & controls
+document.getElementById("detail-preset").onchange = (e) => {
+  const p = PRESETS[e.target.value];
+  if (!p) return;
+  document.getElementById("home-radius-km").value = p.homeRadius;
+  document.getElementById("cluster-dist-km").value = p.clusterDist;
+  document.getElementById("min-photos").value = p.minPhotos;
+  document.getElementById("min-trip-km").value = p.minTrip;
+  document.getElementById("flight-thresh-km").value = p.flightThresh;
+};
+["home-radius-km", "cluster-dist-km", "min-photos", "min-trip-km", "flight-thresh-km"].forEach((id) => {
+  document.getElementById(id).addEventListener("input", () => {
+    document.getElementById("detail-preset").value = "custom";
+  });
+});
+document.getElementById("people-mode").onchange = (e) => {
+  document.getElementById("person-name-wrap").classList.toggle("hidden", e.target.value !== "me");
+};
+
+// Primary & Secondary Home Base autocomplete
+document.getElementById("home-city").addEventListener("input", () => { state.homeBase = null; });
+wireCityAutocomplete(
+  document.getElementById("home-city"),
+  document.getElementById("city-list"),
+  (c) => {
+    document.getElementById("home-city").value = c.label;
+    state.homeBase = c;
+  }
+);
+
+function renderSecondaryChips() {
+  const wrap = document.getElementById("secondary-chips");
+  wrap.innerHTML = "";
+  state.secondaryBases.forEach((sb, i) => {
+    const chip = document.createElement("span");
+    chip.className = "chip";
+    chip.innerHTML = `${escAttr(sb.name)} <button type="button" title="Remove">×</button>`;
+    chip.querySelector("button").onclick = () => {
+      state.secondaryBases.splice(i, 1);
+      renderSecondaryChips();
+    };
+    wrap.appendChild(chip);
+  });
+}
+
+wireCityAutocomplete(
+  document.getElementById("secondary-city"),
+  document.getElementById("secondary-city-list"),
+  (c) => {
+    if (!state.secondaryBases.some((x) => x.name === c.label)) {
+      state.secondaryBases.push({ name: c.label, lat: c.lat, lon: c.lon });
+      renderSecondaryChips();
+    }
+    document.getElementById("secondary-city").value = "";
+  }
+);
+
+// Insert stop modal city autocomplete
+wireCityAutocomplete(
+  document.getElementById("ins-label"),
+  document.getElementById("ins-city-list"),
+  (c) => {
+    document.getElementById("ins-label").value = c.label;
+    document.getElementById("ins-lat").value = c.lat;
+    document.getElementById("ins-lon").value = c.lon;
+  }
+);
+
+// Native OS folder pickers
 document.getElementById("btn-pick-input").onclick = async () => {
   const res = await fetch("/api/native/pick-folder?title=Choose+Photo+Folder", { method: "POST" });
   if (res.ok) {
@@ -316,32 +710,6 @@ document.getElementById("btn-open-folder").onclick = async () => {
       body: JSON.stringify({ path: state.exportedPath }),
     });
   }
-};
-
-// Offline GeoNames city autocomplete for Home Base
-let cityTimer = null;
-document.getElementById("home-city").oninput = (e) => {
-  state.homeBase = null;
-  clearTimeout(cityTimer);
-  const q = e.target.value.trim();
-  const list = document.getElementById("city-list");
-  if (q.length < 2) { list.classList.add("hidden"); return; }
-  cityTimer = setTimeout(async () => {
-    const res = await fetch(`/api/cities?q=${encodeURIComponent(q)}`);
-    const data = await res.json();
-    list.innerHTML = "";
-    for (const c of (data.cities || [])) {
-      const d = document.createElement("div");
-      d.textContent = c.label;
-      d.onclick = () => {
-        document.getElementById("home-city").value = c.label;
-        state.homeBase = c;
-        list.classList.add("hidden");
-      };
-      list.appendChild(d);
-    }
-    list.classList.toggle("hidden", !list.children.length);
-  }, 180);
 };
 
 // Immich Login
@@ -388,10 +756,22 @@ document.getElementById("btn-scan").onclick = async () => {
       theme: document.getElementById("theme").value,
       units: document.getElementById("units").value,
       show_photos: document.getElementById("show-photos").value === "true",
+      people_mode: document.getElementById("people-mode").value,
+      person_name: document.getElementById("person-name").value.trim() || null,
       auto_detect_home_base: !state.homeBase,
       home_base_name: state.homeBase ? state.homeBase.label : null,
       home_base_lat: state.homeBase ? state.homeBase.lat : null,
       home_base_lon: state.homeBase ? state.homeBase.lon : null,
+      home_base_radius_km: parseFloat(document.getElementById("home-radius-km").value) || 55,
+      secondary_home_bases: state.secondaryBases,
+      include_partners: document.getElementById("include-partners").checked,
+      start_from_home_base: document.getElementById("start-from-home").checked,
+      skip_home_base_photos: document.getElementById("skip-home-photos").checked,
+      cluster_distance_km: parseFloat(document.getElementById("cluster-dist-km").value) || 75,
+      cluster_time_hours: 72,
+      min_cluster_photos: parseInt(document.getElementById("min-photos").value, 10) || 8,
+      min_trip_distance_km: parseFloat(document.getElementById("min-trip-km").value) || 0,
+      flight_threshold_km: parseFloat(document.getElementById("flight-thresh-km").value) || 500,
     };
     const res = await fetch("/api/scan", {
       method: "POST",
@@ -404,8 +784,9 @@ document.getElementById("btn-scan").onclick = async () => {
     state.tripData = data.trip_data;
     renderStopsTable(state.tripData);
     document.getElementById("step-2").classList.remove("hidden");
+    const hb = state.tripData.detected_home_base ? ` · Home base: ${state.tripData.detected_home_base}` : "";
     statusEl.className = "status-line ok";
-    statusEl.textContent = `Found ${(state.tripData.stops || []).length} stops.`;
+    statusEl.textContent = `Found ${(state.tripData.stops || []).length} stops${hb}.`;
   } catch (err) {
     statusEl.className = "status-line err";
     statusEl.textContent = err.message;
@@ -414,57 +795,29 @@ document.getElementById("btn-scan").onclick = async () => {
   }
 };
 
-function renderStopsTable(tripData) {
-  const sum = tripData.summary || {};
-  const units = tripData.units || "km";
-  const factor = units === "mi" ? 0.621371192 : 1;
-  const distDisp = Math.round((sum.total_km || 0) * factor).toLocaleString("en-US");
-  const trainsTxt = sum.total_trains ? ` · ${sum.total_trains} trains` : "";
-  document.getElementById("summary-line").textContent =
-    `${distDisp} ${units} · ${sum.total_flights || 0} flights · ${sum.total_drives || 0} roadtrips${trainsTxt} · ${sum.unique_cities || 0} cities`;
-
-  const tbody = document.getElementById("stops-body");
-  tbody.innerHTML = "";
-  for (const s of (tripData.stops || [])) {
-    const tr = document.createElement("tr");
-    tr.dataset.idx = s.index;
-    const thumbFile = s.hero_photo_path ? s.hero_photo_path.split("/").pop() : "";
-    const thumbHtml = thumbFile
-      ? `<img class="thumb" src="/api/jobs/${state.jobId}/photos/${thumbFile}" />`
-      : `<span style="color:var(--muted);font-size:12px;">None</span>`;
-    const modeHtml = s.index === 0
-      ? `<span style="color:var(--muted)">Start</span>`
-      : `<select class="edit-mode">
-           <option value="flight" ${s.transport_mode === "flight" ? "selected" : ""}>Flight</option>
-           <option value="drive" ${s.transport_mode === "drive" ? "selected" : ""}>Roadtrip</option>
-           <option value="train" ${s.transport_mode === "train" ? "selected" : ""}>Train</option>
-         </select>`;
-    tr.innerHTML = `
-      <td>${s.index + 1}</td>
-      <td style="white-space:nowrap;color:var(--muted)">${s.start_date.slice(0, 10)}</td>
-      <td><input class="edit-label" value="${s.label.replace(/"/g, '&quot;')}" /></td>
-      <td>${modeHtml}</td>
-      <td><div class="row">${thumbHtml}<input type="checkbox" class="edit-photo" style="width:auto" ${!s.skip_photo ? "checked" : ""} title="Show photo card" /></div></td>
-      <td><input type="checkbox" class="edit-del" style="width:auto" title="Remove stop" /></td>
-    `;
-    tbody.appendChild(tr);
-  }
+// Collect current inline edits from the table DOM
+function collectStopEdits() {
+  const rows = [...document.querySelectorAll("#stops-body tr")];
+  return rows.map((tr) => {
+    const idx = parseInt(tr.dataset.idx, 10);
+    const orig = (state.tripData.stops || [])[idx] || {};
+    return {
+      uid: tr.dataset.uid || orig.uid || null,
+      index: idx,
+      label: tr.querySelector(".edit-label").value.trim() || orig.label || "",
+      start_date: tr.querySelector(".edit-date").value || (orig.start_date || "").slice(0, 10),
+      transport_mode: tr.querySelector(".edit-mode") ? tr.querySelector(".edit-mode").value : null,
+      skip_photo: Boolean(orig.skip_photo),
+      deleted: false,
+    };
+  });
 }
 
-// Step 2 -> Save edits & Start Render
-document.getElementById("btn-render").onclick = async () => {
-  const btn = document.getElementById("btn-render");
-  btn.disabled = true;
-  const rows = [...document.querySelectorAll("#stops-body tr")];
-  const edits = rows.map((tr) => ({
-    index: parseInt(tr.dataset.idx, 10),
-    label: tr.querySelector(".edit-label").value,
-    transport_mode: tr.querySelector(".edit-mode") ? tr.querySelector(".edit-mode").value : null,
-    skip_photo: !tr.querySelector(".edit-photo").checked,
-    deleted: tr.querySelector(".edit-del").checked,
-  }));
-
-  await fetch(`/api/jobs/${state.jobId}/itinerary`, {
+async function syncItinerary(edits, statusText = "Updating routes…") {
+  const el = document.getElementById("edit-status");
+  el.className = "status-line";
+  el.textContent = statusText;
+  const res = await fetch(`/api/jobs/${state.jobId}/itinerary`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -476,6 +829,297 @@ document.getElementById("btn-render").onclick = async () => {
       stops: edits,
     }),
   });
+  const data = await res.json();
+  if (!res.ok) {
+    el.className = "status-line err";
+    el.textContent = data.detail || "Failed to update itinerary.";
+    throw new Error(data.detail || "Failed to update itinerary.");
+  }
+  state.tripData = data.trip_data;
+  state.thumbCacheBust++;
+  renderStopsTable(state.tripData);
+  el.className = "status-line ok";
+  el.textContent = "Itinerary updated.";
+  return data.trip_data;
+}
+
+function renderStopsTable(tripData) {
+  const sum = tripData.summary || {};
+  const units = tripData.units || "km";
+  const factor = units === "mi" ? 0.621371192 : 1;
+  const distDisp = Math.round((sum.total_km || 0) * factor).toLocaleString("en-US");
+  const trainsTxt = sum.total_trains ? ` · ${sum.total_trains} trains` : "";
+  document.getElementById("summary-line").textContent =
+    `${(tripData.stops || []).length} stops · ${distDisp} ${units} · ${sum.total_flights || 0} flights · ${sum.total_drives || 0} roadtrips${trainsTxt} · ${sum.unique_cities || 0} cities`;
+
+  const tbody = document.getElementById("stops-body");
+  tbody.innerHTML = "";
+  const stops = tripData.stops || [];
+
+  stops.forEach((s, i) => {
+    const tr = document.createElement("tr");
+    tr.dataset.idx = i;
+    tr.dataset.uid = s.uid || "";
+
+    const thumbFile = (!s.skip_photo && s.hero_photo_path) ? s.hero_photo_path.split("/").pop() : "";
+    const thumbHtml = thumbFile
+      ? `<img src="/api/jobs/${state.jobId}/photos/${encodeURIComponent(thumbFile)}?v=${state.thumbCacheBust}" alt="" />`
+      : `<span class="thumb-empty">None</span>`;
+
+    const legDist = Math.round((s.distance_from_prev_km || 0) * factor).toLocaleString("en-US");
+    const modeHtml = i === 0
+      ? `<span style="color:var(--muted)">Start</span>`
+      : `<select class="edit-mode">
+           <option value="flight" ${s.transport_mode === "flight" ? "selected" : ""}>Flight</option>
+           <option value="drive" ${s.transport_mode === "drive" ? "selected" : ""}>Roadtrip</option>
+           <option value="train" ${s.transport_mode === "train" ? "selected" : ""}>Train</option>
+         </select>
+         <div class="dist-sub">${legDist} ${units}</div>`;
+
+    const homeTag = s.is_home_base ? `<div class="home-pill">Home Base</div>` : "";
+    tr.innerHTML = `
+      <td>
+        <div class="order-cell">
+          <span>${i + 1}</span>
+          <div class="order-arrows">
+            <button type="button" class="btn-up" title="Move up" ${i === 0 ? "disabled" : ""}>▲</button>
+            <button type="button" class="btn-down" title="Move down" ${i === stops.length - 1 ? "disabled" : ""}>▼</button>
+          </div>
+        </div>
+      </td>
+      <td><input type="date" class="edit-date" value="${escAttr((s.start_date || "").slice(0, 10))}" /></td>
+      <td>
+        <input class="edit-label" value="${escAttr(s.label)}" />
+        ${homeTag}
+      </td>
+      <td>${modeHtml}</td>
+      <td>
+        <div class="row">
+          <button type="button" class="thumb-btn btn-pick-photo" title="Click to change or skip photo">${thumbHtml}</button>
+          <button type="button" class="btn btn-ghost btn-sm btn-pick-photo">Change</button>
+        </div>
+      </td>
+      <td>
+        <div class="row">
+          <button type="button" class="btn-icon btn-insert-after" title="Insert stop after this one">+</button>
+          <button type="button" class="btn-icon danger btn-remove-stop" title="Remove this stop">×</button>
+        </div>
+      </td>
+    `;
+
+    tr.querySelector(".btn-up").onclick = async () => {
+      const edits = collectStopEdits();
+      if (i <= 0) return;
+      [edits[i - 1], edits[i]] = [edits[i], edits[i - 1]];
+      await syncItinerary(edits, "Reordering stops…");
+    };
+    tr.querySelector(".btn-down").onclick = async () => {
+      const edits = collectStopEdits();
+      if (i >= edits.length - 1) return;
+      [edits[i], edits[i + 1]] = [edits[i + 1], edits[i]];
+      await syncItinerary(edits, "Reordering stops…");
+    };
+    tr.querySelector(".btn-insert-after").onclick = () => openInsertModal(i);
+    tr.querySelector(".btn-remove-stop").onclick = async () => {
+      const edits = collectStopEdits();
+      edits.splice(i, 1);
+      await syncItinerary(edits, "Removing stop & recalculating…");
+    };
+    tr.querySelectorAll(".btn-pick-photo").forEach((b) => {
+      b.onclick = () => openPhotoModal(i);
+    });
+    tbody.appendChild(tr);
+  });
+}
+
+// Step 2 toolbar buttons
+document.getElementById("btn-add-stop").onclick = () => {
+  const count = (state.tripData && state.tripData.stops) ? state.tripData.stops.length : 0;
+  openInsertModal(count - 1);
+};
+document.getElementById("btn-apply-edits").onclick = async () => {
+  await syncItinerary(collectStopEdits(), "Recalculating routes & summary…");
+};
+document.getElementById("btn-reset-stops").onclick = async () => {
+  const res = await fetch(`/api/jobs/${state.jobId}/reset`, { method: "POST" });
+  if (res.ok) {
+    const data = await res.json();
+    state.tripData = data.trip_data;
+    state.thumbCacheBust++;
+    renderStopsTable(state.tripData);
+    const el = document.getElementById("edit-status");
+    el.className = "status-line ok";
+    el.textContent = "Restored original auto-scanned itinerary.";
+  }
+};
+
+// Insert Stop Modal logic
+function openInsertModal(afterIndex) {
+  state.insertAfterIndex = afterIndex;
+  const stops = (state.tripData && state.tripData.stops) || [];
+  const prev = afterIndex >= 0 && stops[afterIndex] ? stops[afterIndex] : null;
+  document.getElementById("insert-modal-title").textContent = prev
+    ? `Insert Stop After #${afterIndex + 1} (${prev.label})`
+    : "Add Stop";
+  document.getElementById("ins-label").value = "";
+  document.getElementById("ins-lat").value = "";
+  document.getElementById("ins-lon").value = "";
+  document.getElementById("ins-date").value = prev
+    ? (prev.start_date || "").slice(0, 10)
+    : `${document.getElementById("year").value}-06-15`;
+  document.getElementById("ins-mode").value = "auto";
+  document.getElementById("ins-show-photo").checked = document.getElementById("show-photos").value === "true";
+  document.getElementById("ins-error").classList.add("hidden");
+  document.getElementById("insert-modal").classList.remove("hidden");
+  document.getElementById("ins-label").focus();
+}
+
+function closeInsertModal() {
+  document.getElementById("insert-modal").classList.add("hidden");
+}
+document.getElementById("btn-close-insert").onclick = closeInsertModal;
+document.getElementById("btn-cancel-insert").onclick = closeInsertModal;
+
+document.getElementById("btn-confirm-insert").onclick = async () => {
+  const label = document.getElementById("ins-label").value.trim();
+  const errEl = document.getElementById("ins-error");
+  if (!label) {
+    errEl.textContent = "Please enter or select a city/place name.";
+    errEl.classList.remove("hidden");
+    return;
+  }
+  const latRaw = document.getElementById("ins-lat").value.trim();
+  const lonRaw = document.getElementById("ins-lon").value.trim();
+  const newStop = {
+    uid: null,
+    index: null,
+    label,
+    lat: latRaw !== "" ? parseFloat(latRaw) : null,
+    lon: lonRaw !== "" ? parseFloat(lonRaw) : null,
+    start_date: document.getElementById("ins-date").value || null,
+    transport_mode: document.getElementById("ins-mode").value,
+    skip_photo: !document.getElementById("ins-show-photo").checked,
+    deleted: false,
+  };
+  const edits = collectStopEdits();
+  const pos = Math.max(0, Math.min(edits.length, state.insertAfterIndex + 1));
+  edits.splice(pos, 0, newStop);
+  const btn = document.getElementById("btn-confirm-insert");
+  btn.disabled = true;
+  errEl.classList.add("hidden");
+  try {
+    await syncItinerary(edits, `Inserting ${label} & matching photos…`);
+    closeInsertModal();
+  } catch (err) {
+    errEl.textContent = err.message;
+    errEl.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+// Photo Picker Modal logic
+async function openPhotoModal(stopIdx) {
+  state.photoModalStopIdx = stopIdx;
+  const stop = (state.tripData.stops || [])[stopIdx];
+  document.getElementById("photo-modal-title").textContent = `Choose Photo — ${stop ? stop.label : ""}`;
+  const grid = document.getElementById("photo-grid");
+  const statusEl = document.getElementById("photo-modal-status");
+  grid.innerHTML = "";
+  statusEl.className = "status-line";
+  statusEl.textContent = "Loading candidate photos from this trip…";
+  document.getElementById("photo-modal").classList.remove("hidden");
+
+  try {
+    const res = await fetch(`/api/jobs/${state.jobId}/stops/${stopIdx}/candidates`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Failed to load candidates");
+    const cands = data.candidates || [];
+    if (!cands.length) {
+      statusEl.textContent = "No geotagged photos matched this stop's dates — upload a custom photo or skip.";
+      return;
+    }
+    statusEl.textContent = `${cands.length} candidate photos found. Click any photo to select.`;
+    for (const c of cands) {
+      const tile = document.createElement("button");
+      tile.type = "button";
+      tile.className = "photo-tile" + (c.is_current ? " selected" : "");
+      tile.innerHTML = `<img src="${c.url}" loading="lazy" alt="" />${c.is_current ? '<span class="sel-tag">Current</span>' : ''}`;
+      tile.onclick = () => selectStopPhoto({ asset_id: c.id });
+      grid.appendChild(tile);
+    }
+  } catch (err) {
+    statusEl.className = "status-line err";
+    statusEl.textContent = err.message;
+  }
+}
+
+function closePhotoModal() {
+  document.getElementById("photo-modal").classList.add("hidden");
+}
+document.getElementById("btn-close-photo").onclick = closePhotoModal;
+
+async function selectStopPhoto(payload) {
+  const idx = state.photoModalStopIdx;
+  const statusEl = document.getElementById("photo-modal-status");
+  statusEl.className = "status-line";
+  statusEl.textContent = "Saving photo selection…";
+  try {
+    // Preserve any unsaved inline edits from the table before updating photo
+    const draftEdits = collectStopEdits();
+    const res = await fetch(`/api/jobs/${state.jobId}/stops/${idx}/photo`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Failed to update photo");
+    // Merge back any inline label/date/mode edits the user hadn't clicked Recalculate on yet
+    if (data.trip_data && Array.isArray(data.trip_data.stops)) {
+      data.trip_data.stops.forEach((s, i) => {
+        if (draftEdits[i] && (!draftEdits[i].uid || draftEdits[i].uid === s.uid)) {
+          if (draftEdits[i].label) s.label = draftEdits[i].label;
+          if (draftEdits[i].start_date) s.start_date = draftEdits[i].start_date + "T12:00:00Z";
+          if (i > 0 && draftEdits[i].transport_mode) s.transport_mode = draftEdits[i].transport_mode;
+        }
+      });
+    }
+    state.tripData = data.trip_data;
+    state.thumbCacheBust++;
+    renderStopsTable(state.tripData);
+    closePhotoModal();
+  } catch (err) {
+    statusEl.className = "status-line err";
+    statusEl.textContent = err.message;
+  }
+}
+
+document.getElementById("btn-skip-photo").onclick = () => selectStopPhoto({ skip_photo: true });
+document.getElementById("btn-upload-photo").onclick = () => {
+  const inp = document.getElementById("photo-upload-input");
+  inp.value = "";
+  inp.click();
+};
+document.getElementById("photo-upload-input").onchange = (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    selectStopPhoto({ upload_filename: file.name, upload_base64: String(reader.result || "") });
+  };
+  reader.readAsDataURL(file);
+};
+
+// Step 2 -> Save edits & Start Render
+document.getElementById("btn-render").onclick = async () => {
+  const btn = document.getElementById("btn-render");
+  btn.disabled = true;
+  try {
+    await syncItinerary(collectStopEdits(), "Saving final edits…");
+  } catch (_) {
+    btn.disabled = false;
+    return;
+  }
 
   const renderRes = await fetch(`/api/jobs/${state.jobId}/render`, {
     method: "POST",
@@ -485,9 +1129,10 @@ document.getElementById("btn-render").onclick = async () => {
       units: document.getElementById("units").value,
       show_photos: document.getElementById("show-photos").value === "true",
       resolution: document.getElementById("resolution").value,
-      fps: 60,
+      fps: parseInt(document.getElementById("fps").value, 10) || 60,
       duration_sec: parseFloat(document.getElementById("duration").value),
       output_dir: state.desktopMode ? (document.getElementById("output-dir").value.trim() || null) : null,
+      use_nvenc: state.nvencAvailable ? document.getElementById("use-nvenc").checked : null,
     }),
   });
   if (!renderRes.ok) {

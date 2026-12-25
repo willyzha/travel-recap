@@ -3,31 +3,39 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import copy
+import io
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
 from core import __version__
 from core.clustering import (
     _finalize_trip_dict,
+    _resolve_stop_coords,
     enrich_road_routes,
     run_stage1,
     search_cities_offline,
     upload_video_to_immich,
 )
 from core.config import Config, DEFAULT_HOME_BASES, HomeBase, IS_FROZEN, PROJECT_ROOT, RENDERER_DIR
-from core.models import haversine_km
+from core.models import haversine_km, parse_iso_timestamp
 from core.providers.immich import ImmichClient
 from core.render_video import ffmpeg_supports_encoder, render_video, resolve_ffmpeg_binary
 from web.jobs import JobManager, JobState
@@ -79,6 +87,13 @@ class ImmichAuthRequest(BaseModel):
     api_key: Optional[str] = None
 
 
+class SecondaryHomeBaseInput(BaseModel):
+    name: str
+    lat: float
+    lon: float
+    radius_km: Optional[float] = None
+
+
 class ScanRequest(BaseModel):
     source: str = Field("local", pattern="^(local|immich|demo)$")
     local_folder: Optional[str] = None
@@ -90,19 +105,31 @@ class ScanRequest(BaseModel):
     units: str = Field("km", pattern="^(km|mi)$")
     show_photos: bool = True
     people_mode: str = Field("any", pattern="^(any|me|no_people)$")
+    person_name: Optional[str] = None
     auto_detect_home_base: bool = True
     home_base_name: Optional[str] = None
     home_base_lat: Optional[float] = None
     home_base_lon: Optional[float] = None
+    home_base_radius_km: float = Field(55.0, ge=5.0, le=200.0)
+    secondary_home_bases: List[SecondaryHomeBaseInput] = Field(default_factory=list)
     include_partners: bool = False
     start_from_home_base: bool = True
-    min_cluster_photos: int = Field(3, ge=1, le=50)
-    min_trip_distance_km: float = Field(0.0, ge=0.0, le=1000.0)
+    skip_home_base_photos: bool = True
+    cluster_distance_km: float = Field(75.0, ge=5.0, le=300.0)
+    cluster_time_hours: float = Field(72.0, ge=6.0, le=336.0)
+    min_cluster_photos: int = Field(8, ge=1, le=100)
+    min_trip_distance_km: float = Field(200.0, ge=0.0, le=2000.0)
+    flight_threshold_km: float = Field(500.0, ge=100.0, le=3000.0)
 
 
 class StopEdit(BaseModel):
-    index: int
+    uid: Optional[str] = None
+    index: Optional[int] = None
     label: str
+    lat: Optional[float] = None
+    lon: Optional[float] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
     transport_mode: Optional[str] = None
     skip_photo: bool = False
     deleted: bool = False
@@ -115,6 +142,13 @@ class ItineraryUpdateRequest(BaseModel):
     theme: Optional[str] = Field(None, pattern="^(editorial|apple)$")
     show_photos: Optional[bool] = None
     stops: List[StopEdit]
+
+
+class StopPhotoRequest(BaseModel):
+    asset_id: Optional[str] = None
+    skip_photo: bool = False
+    upload_filename: Optional[str] = None
+    upload_base64: Optional[str] = None
 
 
 class RenderRequest(BaseModel):
@@ -242,9 +276,33 @@ def scan_photos(req: ScanRequest) -> Dict[str, Any]:
         if not req.local_folder or not Path(req.local_folder).expanduser().is_dir():
             raise HTTPException(status_code=400, detail="Please select a valid local photo folder.")
 
-    home_bases = list(DEFAULT_HOME_BASES)
+    home_bases = [
+        HomeBase(
+            name=DEFAULT_HOME_BASES[0].name,
+            lat=DEFAULT_HOME_BASES[0].lat,
+            lon=DEFAULT_HOME_BASES[0].lon,
+            radius_km=req.home_base_radius_km,
+        )
+    ]
     if req.home_base_name and req.home_base_lat is not None and req.home_base_lon is not None:
-        home_bases = [HomeBase(name=req.home_base_name, lat=req.home_base_lat, lon=req.home_base_lon, radius_km=35.0)]
+        home_bases = [
+            HomeBase(
+                name=req.home_base_name,
+                lat=req.home_base_lat,
+                lon=req.home_base_lon,
+                radius_km=req.home_base_radius_km,
+            )
+        ]
+
+    secondary_bases = [
+        HomeBase(
+            name=sb.name,
+            lat=sb.lat,
+            lon=sb.lon,
+            radius_km=sb.radius_km if sb.radius_km is not None else req.home_base_radius_km,
+        )
+        for sb in req.secondary_home_bases
+    ]
 
     cfg = Config(
         source=req.source,
@@ -260,11 +318,18 @@ def scan_photos(req: ScanRequest) -> Dict[str, Any]:
         units=req.units,
         show_photos=req.show_photos,
         photo_people_mode=req.people_mode,
+        person_name=(req.person_name or req.subtitle or "").strip(),
         home_bases=home_bases,
+        secondary_home_bases=secondary_bases,
         auto_detect_home_base=req.auto_detect_home_base,
+        home_base_radius_km=req.home_base_radius_km,
         start_from_home_base=req.start_from_home_base,
+        skip_home_base_photos=req.skip_home_base_photos,
+        cluster_distance_km=req.cluster_distance_km,
+        cluster_time_hours=req.cluster_time_hours,
         min_cluster_photos=req.min_cluster_photos,
         min_trip_distance_km=req.min_trip_distance_km,
+        flight_threshold_km=req.flight_threshold_km,
         gpu_photo_ranking=False,
         work_dir=job.work_dir,
     )
@@ -274,13 +339,106 @@ def scan_photos(req: ScanRequest) -> Dict[str, Any]:
         def _cb(msg: str, frac: float) -> None:
             job_manager.update(job.job_id, status="scanning", stage="scan", message=msg, progress=frac)
 
-        trip_data = run_stage1(cfg, dry_run=False, progress_cb=_cb)
+        ctx: Dict[str, Any] = {}
+        trip_data = run_stage1(cfg, dry_run=False, progress_cb=_cb, out_context=ctx)
+        job.provider = ctx.get("provider")
+        job.all_points = ctx.get("points") or []
+        job.stop_candidates = {}
+        for raw_s in (ctx.get("raw_stops") or []):
+            uid = str(raw_s.get("uid") or "")
+            if not uid:
+                continue
+            ordered: List[str] = []
+            for aid in [raw_s.get("hero_photo_id"), *(raw_s.get("hero_candidates") or [])]:
+                if aid and str(aid) not in ordered:
+                    ordered.append(str(aid))
+            for sc in (raw_s.get("shortlist_candidates") or []):
+                aid = str(sc.get("id") or "")
+                if aid and aid not in ordered:
+                    ordered.append(aid)
+            cluster_ids = [str(a) for a in (raw_s.get("cluster_asset_ids") or []) if a]
+            if cluster_ids and len(ordered) < 24:
+                step = max(1, len(cluster_ids) // 24)
+                for aid in cluster_ids[::step]:
+                    if aid not in ordered:
+                        ordered.append(aid)
+                    if len(ordered) >= 24:
+                        break
+            job.stop_candidates[uid] = ordered
+
         job.trip_data = trip_data
+        job.original_trip_data = copy.deepcopy(trip_data)
         job_manager.update(job.job_id, status="ready", stage="ready", message="Itinerary ready", progress=1.0)
         return {"job_id": job.job_id, "trip_data": trip_data}
     except Exception as exc:
         job_manager.update(job.job_id, status="error", stage="error", message=str(exc), error=str(exc))
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _normalize_iso_date(raw: Optional[str], fallback: str) -> str:
+    if not raw or not raw.strip():
+        return fallback
+    val = raw.strip()
+    if "T" in val:
+        return val
+    return f"{val}T12:00:00Z"
+
+
+def _match_nearby_photo_ids(
+    job: JobState,
+    lat: float,
+    lon: float,
+    start_iso: str,
+    end_iso: str,
+    limit: int = 24,
+) -> List[str]:
+    if not job.all_points:
+        return []
+    try:
+        s_dt = parse_iso_timestamp(start_iso)
+        e_dt = parse_iso_timestamp(end_iso)
+    except Exception:
+        return []
+    for pad_days, rad_km in ((2, 95.0), (5, 140.0)):
+        w0 = s_dt - timedelta(days=pad_days)
+        w1 = e_dt + timedelta(days=pad_days)
+        pts = [
+            p for p in job.all_points
+            if w0 <= p.timestamp <= w1 and haversine_km(lat, lon, p.lat, p.lon) <= rad_km
+        ]
+        if pts:
+            imgs = [p for p in pts if getattr(p, "asset_type", "IMAGE") != "VIDEO"] or pts
+            favs = [p.id for p in imgs if getattr(p, "is_favorite", False)]
+            step = max(1, len(imgs) // limit)
+            sampled = [p.id for p in imgs[::step]]
+            merged: List[str] = []
+            for aid in [*favs, *sampled]:
+                if aid not in merged:
+                    merged.append(aid)
+                if len(merged) >= limit:
+                    break
+            return merged
+    return []
+
+
+def _export_stop_hero(job: JobState, stop: Dict[str, Any], asset_id: str) -> str:
+    """Export a selected asset_id into job.config.photos_dir and return relative path."""
+    assert job.config is not None
+    job.config.photos_dir.mkdir(parents=True, exist_ok=True)
+    safe_uid = re.sub(r"[^a-zA-Z0-9_-]", "", str(stop.get("uid") or stop.get("index") or "s"))[:12]
+    safe_aid = re.sub(r"[^a-zA-Z0-9_-]", "", str(asset_id))[:24]
+    filename = f"pick_{safe_uid}_{safe_aid}.jpg"
+    dest = job.config.photos_dir / filename
+    if not dest.exists():
+        if job.provider is not None:
+            job.provider.export_thumbnail(asset_id, dest, max_dim=1280)
+        else:
+            cand = job.config.candidates_dir / f"{asset_id}.jpg"
+            if cand.exists():
+                shutil.copy2(cand, dest)
+            else:
+                raise HTTPException(status_code=400, detail="Photo provider unavailable for this job.")
+    return f"assets/photos/{filename}"
 
 
 @app.put("/api/jobs/{job_id}/itinerary")
@@ -301,38 +459,116 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
     if req.show_photos is not None:
         cfg.show_photos = req.show_photos
 
-    old_by_idx = {int(s["index"]): s for s in (job.trip_data.get("stops") or [])}
+    old_stops = job.trip_data.get("stops") or []
+    old_by_uid = {str(s.get("uid")): s for s in old_stops if s.get("uid")}
+    old_by_idx = {int(s["index"]): s for s in old_stops}
     new_stops: List[Dict[str, Any]] = []
 
     for edit in req.stops:
         if edit.deleted:
             continue
-        base = old_by_idx.get(edit.index)
-        if not base:
-            continue
-        st = dict(base)
+
+        base: Optional[Dict[str, Any]] = None
+        if edit.uid and edit.uid in old_by_uid:
+            base = old_by_uid[edit.uid]
+        elif edit.index is not None and edit.index in old_by_idx:
+            base = old_by_idx[edit.index]
+
+        if base is not None:
+            st = dict(base)
+            st.setdefault("uid", uuid.uuid4().hex[:10])
+            st["label"] = edit.label.strip() or st["label"]
+            st["city"] = st["label"].split(",")[0].strip()
+            if edit.lat is not None and edit.lon is not None:
+                st["lat"] = round(float(edit.lat), 5)
+                st["lon"] = round(float(edit.lon), 5)
+            if edit.start_date:
+                st["start_date"] = _normalize_iso_date(edit.start_date, st["start_date"])
+                if not edit.end_date and st["start_date"][:10] > st["end_date"][:10]:
+                    st["end_date"] = st["start_date"]
+            if edit.end_date:
+                st["end_date"] = _normalize_iso_date(edit.end_date, st["end_date"])
+        else:
+            # Newly inserted manual stop
+            label = edit.label.strip()
+            if not label:
+                continue
+            try:
+                lat, lon, city, region, cc = _resolve_stop_coords(label, edit.lat, edit.lon, cfg)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            fallback_date = (
+                new_stops[-1]["start_date"]
+                if new_stops
+                else f"{cfg.year}-06-15T12:00:00Z"
+            )
+            start_iso = _normalize_iso_date(edit.start_date, fallback_date)
+            end_iso = _normalize_iso_date(edit.end_date, start_iso)
+            new_uid = uuid.uuid4().hex[:10]
+            matched_ids = _match_nearby_photo_ids(job, lat, lon, start_iso, end_iso)
+            job.stop_candidates[new_uid] = matched_ids
+            st = {
+                "uid": new_uid,
+                "index": len(new_stops),
+                "label": label,
+                "city": city,
+                "region": region,
+                "country_code": cc,
+                "lat": round(lat, 5),
+                "lon": round(lon, 5),
+                "start_date": start_iso,
+                "end_date": end_iso,
+                "photo_count": len(matched_ids),
+                "is_home_base": False,
+                "skip_photo": bool(edit.skip_photo),
+                "hero_photo_id": matched_ids[0] if matched_ids else None,
+                "hero_photo_favorite": False,
+                "hero_photo_path": "",
+                "hero_photo_reason": "matched" if matched_ids else "manual stop",
+                "hero_candidates": matched_ids[:6],
+                "distance_from_prev_km": 0.0,
+                "transport_mode": None,
+                "corridor_waypoints": [],
+                "route_coords": None,
+            }
+
         st["index"] = len(new_stops)
-        st["label"] = edit.label.strip() or st["label"]
-        st["city"] = st["label"].split(",")[0].strip()
         if st["index"] == 0:
             st["distance_from_prev_km"] = 0.0
             st["transport_mode"] = None
             st["route_coords"] = None
         else:
             prev = new_stops[-1]
-            st["distance_from_prev_km"] = round(
-                haversine_km(prev["lat"], prev["lon"], st["lat"], st["lon"]), 1
-            )
-            mode = (edit.transport_mode or st.get("transport_mode") or "flight").lower()
-            if mode in {"road", "roadtrip", "drive"}:
+            dist = round(haversine_km(prev["lat"], prev["lon"], st["lat"], st["lon"]), 1)
+            st["distance_from_prev_km"] = dist
+            raw_mode = (edit.transport_mode or st.get("transport_mode") or "auto").strip().lower()
+            if raw_mode in {"road", "roadtrip", "drive"}:
                 st["transport_mode"] = "drive"
-            elif mode in {"train", "rail", "hsr"}:
+            elif raw_mode in {"train", "rail", "hsr"}:
                 st["transport_mode"] = "train"
-            else:
+            elif raw_mode == "flight":
                 st["transport_mode"] = "flight"
+            else:
+                st["transport_mode"] = "flight" if dist > cfg.flight_threshold_km else "drive"
+
         st["skip_photo"] = bool(edit.skip_photo) or (not cfg.show_photos)
         if st["skip_photo"]:
             st["hero_photo_path"] = ""
+        elif not st.get("hero_photo_path"):
+            cand_id = st.get("hero_photo_id")
+            if not cand_id:
+                cands = job.stop_candidates.get(str(st["uid"])) or _match_nearby_photo_ids(
+                    job, st["lat"], st["lon"], st["start_date"], st["end_date"]
+                )
+                if cands:
+                    job.stop_candidates[str(st["uid"])] = cands
+                    cand_id = cands[0]
+            if cand_id:
+                try:
+                    st["hero_photo_id"] = cand_id
+                    st["hero_photo_path"] = _export_stop_hero(job, st, str(cand_id))
+                except Exception:
+                    pass
         new_stops.append(st)
 
     updated = _finalize_trip_dict(
@@ -347,6 +583,144 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
     cfg.trip_data_path.write_text(json.dumps(updated, indent=2), encoding="utf-8")
     job.trip_data = updated
     return {"job_id": job_id, "trip_data": updated}
+
+
+@app.post("/api/jobs/{job_id}/reset")
+def reset_itinerary(job_id: str) -> Dict[str, Any]:
+    job = job_manager.get_job(job_id)
+    if not job or not job.original_trip_data or not job.config:
+        raise HTTPException(status_code=404, detail="Job not found")
+    restored = copy.deepcopy(job.original_trip_data)
+    job.config.trip_data_path.write_text(json.dumps(restored, indent=2), encoding="utf-8")
+    job.trip_data = restored
+    return {"job_id": job_id, "trip_data": restored}
+
+
+@app.get("/api/jobs/{job_id}/stops/{stop_index}/candidates")
+def get_stop_candidates(job_id: str, stop_index: int) -> Dict[str, Any]:
+    job = job_manager.get_job(job_id)
+    if not job or not job.trip_data or not job.config:
+        raise HTTPException(status_code=404, detail="Job not found")
+    stops = job.trip_data.get("stops") or []
+    if stop_index < 0 or stop_index >= len(stops):
+        raise HTTPException(status_code=404, detail="Stop index out of range")
+    stop = stops[stop_index]
+    uid = str(stop.get("uid") or "")
+
+    cand_ids = list(job.stop_candidates.get(uid) or [])
+    if len(cand_ids) < 6:
+        extra = _match_nearby_photo_ids(job, stop["lat"], stop["lon"], stop["start_date"], stop["end_date"], limit=18)
+        for aid in extra:
+            if aid not in cand_ids:
+                cand_ids.append(aid)
+        if uid:
+            job.stop_candidates[uid] = cand_ids
+
+    cur_id = str(stop.get("hero_photo_id") or "")
+    if cur_id and not cur_id.startswith("custom-") and cur_id not in cand_ids:
+        cand_ids.insert(0, cur_id)
+
+    cand_ids = cand_ids[:18]
+    cands_dir = job.config.candidates_dir
+    cands_dir.mkdir(parents=True, exist_ok=True)
+
+    missing = [aid for aid in cand_ids if not (cands_dir / f"{aid}.jpg").exists()]
+    if missing and job.provider is not None:
+        def _dl(aid: str) -> None:
+            try:
+                job.provider.export_thumbnail(aid, cands_dir / f"{aid}.jpg", max_dim=640)
+            except Exception:
+                pass
+
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(_dl, missing))
+
+    items: List[Dict[str, Any]] = []
+    for aid in cand_ids:
+        fpath = cands_dir / f"{aid}.jpg"
+        if fpath.exists():
+            items.append(
+                {
+                    "id": aid,
+                    "url": f"/api/jobs/{job_id}/candidates/{aid}.jpg",
+                    "is_current": (aid == cur_id and not stop.get("skip_photo")),
+                }
+            )
+    return {
+        "stop_index": stop_index,
+        "uid": uid,
+        "label": stop["label"],
+        "current_photo_id": cur_id or None,
+        "skip_photo": bool(stop.get("skip_photo")),
+        "candidates": items,
+    }
+
+
+@app.get("/api/jobs/{job_id}/candidates/{filename}")
+def get_job_candidate_photo(job_id: str, filename: str) -> FileResponse:
+    job = job_manager.get_job(job_id)
+    if not job or not job.config:
+        raise HTTPException(status_code=404, detail="Job not found")
+    safe_name = Path(filename).name
+    p = job.config.candidates_dir / safe_name
+    if not p.exists():
+        raise HTTPException(status_code=404, detail="Candidate thumbnail not found")
+    return FileResponse(p, media_type="image/jpeg")
+
+
+@app.post("/api/jobs/{job_id}/stops/{stop_index}/photo")
+def set_stop_photo(job_id: str, stop_index: int, req: StopPhotoRequest) -> Dict[str, Any]:
+    job = job_manager.get_job(job_id)
+    if not job or not job.trip_data or not job.config:
+        raise HTTPException(status_code=404, detail="Job not found")
+    stops = job.trip_data.get("stops") or []
+    if stop_index < 0 or stop_index >= len(stops):
+        raise HTTPException(status_code=404, detail="Stop index out of range")
+    stop = stops[stop_index]
+
+    if req.skip_photo:
+        stop["skip_photo"] = True
+        stop["hero_photo_path"] = ""
+        stop["hero_photo_reason"] = "skipped by user"
+    elif req.upload_base64:
+        raw_b64 = req.upload_base64.strip()
+        if "," in raw_b64 and raw_b64.startswith("data:"):
+            raw_b64 = raw_b64.split(",", 1)[1]
+        try:
+            img_bytes = base64.b64decode(raw_b64)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid base64 image data.") from exc
+        try:
+            try:
+                import pillow_heif  # type: ignore[import-not-found]
+                pillow_heif.register_heif_opener()
+            except Exception:
+                pass
+            with Image.open(io.BytesIO(img_bytes)) as im:
+                im = ImageOps.exif_transpose(im).convert("RGB")
+                im.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
+                job.config.photos_dir.mkdir(parents=True, exist_ok=True)
+                tag = uuid.uuid4().hex[:8]
+                filename = f"custom_{stop_index:02d}_{tag}.jpg"
+                dest = job.config.photos_dir / filename
+                im.save(dest, format="JPEG", quality=92)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Could not decode uploaded image: {exc}") from exc
+        stop["skip_photo"] = False
+        stop["hero_photo_id"] = f"custom-{tag}"
+        stop["hero_photo_path"] = f"assets/photos/{filename}"
+        stop["hero_photo_reason"] = f"uploaded ({Path(req.upload_filename or 'photo').name})"
+    elif req.asset_id:
+        rel_path = _export_stop_hero(job, stop, req.asset_id)
+        stop["skip_photo"] = False
+        stop["hero_photo_id"] = req.asset_id
+        stop["hero_photo_path"] = rel_path
+        stop["hero_photo_reason"] = "chosen by user"
+    else:
+        raise HTTPException(status_code=400, detail="Provide asset_id, upload_base64, or skip_photo=true.")
+
+    job.config.trip_data_path.write_text(json.dumps(job.trip_data, indent=2), encoding="utf-8")
+    return {"ok": True, "stop": stop, "trip_data": job.trip_data}
 
 
 @app.post("/api/jobs/{job_id}/render")

@@ -68,6 +68,7 @@ def test_local_folder_provider_scans_exif_and_clusters(tmp_path: Path) -> None:
         local_folder=photos_root,
         year=2026,
         auto_detect_home_base=True,
+        min_cluster_photos=3,
         fetch_road_routes=False,
         gpu_photo_ranking=False,
         work_dir=work_dir,

@@ -9,7 +9,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from core.config import Config, PROJECT_ROOT
 
@@ -25,6 +25,10 @@ class JobState:
     error: Optional[str] = None
     config: Optional[Config] = None
     trip_data: Optional[Dict[str, Any]] = None
+    original_trip_data: Optional[Dict[str, Any]] = None
+    provider: Any = None
+    all_points: List[Any] = field(default_factory=list)
+    stop_candidates: Dict[str, List[str]] = field(default_factory=dict)
     output_path: Optional[Path] = None
     exported_path: Optional[Path] = None
     created_at: float = field(default_factory=time.time)

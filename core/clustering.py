@@ -442,6 +442,11 @@ def _smooth_rail_polyline(coords: List[List[float]], passes: int = 2) -> List[Li
     return pts
 
 
+# Countries where intercity travel (120-1400 km) without roadside driving waypoints is overwhelmingly high-speed rail
+HSR_DOMINANT_COUNTRIES = {"CN", "JP", "KR", "TW"}
+EUROSTAR_COUNTRY_PAIRS = {frozenset({"GB", "FR"}), frozenset({"GB", "BE"}), frozenset({"GB", "NL"})}
+
+
 def _find_corridor_waypoints(
     all_points: Sequence[PhotoPoint],
     start_time: datetime,
@@ -451,11 +456,14 @@ def _find_corridor_waypoints(
     lat2: float,
     lon2: float,
     direct_km: float,
+    start_anchor: Optional[PhotoPoint] = None,
+    end_anchor: Optional[PhotoPoint] = None,
 ) -> List[Tuple[float, float]]:
+    """Find intermediate roadside photos along a highway corridor (rejecting airborne/HSR speeds > 138 km/h)."""
     if direct_km < 80.0:
         return []
     min_end_km = max(90.0, direct_km * 0.15)
-    waypoints: List[Tuple[float, float]] = []
+    corridor_pts: List[PhotoPoint] = []
     for pt in all_points:
         if pt.timestamp <= start_time or pt.timestamp >= end_time:
             continue
@@ -464,11 +472,117 @@ def _find_corridor_waypoints(
         if d1 < min_end_km or d2 < min_end_km:
             continue
         if (d1 + d2) / max(1.0, direct_km) <= 1.25:
-            if not waypoints or haversine_km(waypoints[-1][1], waypoints[-1][0], pt.lat, pt.lon) >= 35.0:
-                waypoints.append((round(pt.lon, 5), round(pt.lat, 5)))
+            corridor_pts.append(pt)
+
+    if not corridor_pts:
+        return []
+
+    # Reject airborne window photos or HSR corridor speeds (> 138 km/h over >= 60 km)
+    chain: List[PhotoPoint] = []
+    if start_anchor is not None:
+        chain.append(start_anchor)
+    chain.extend(corridor_pts)
+    if end_anchor is not None:
+        chain.append(end_anchor)
+    for a, b in zip(chain, chain[1:]):
+        seg_d = haversine_km(a.lat, a.lon, b.lat, b.lon)
+        dt_h = (b.timestamp - a.timestamp).total_seconds() / 3600.0
+        if seg_d >= 60.0 and dt_h >= 0.2 and (seg_d / dt_h) > 138.0:
+            return []
+
+    waypoints: List[Tuple[float, float]] = []
+    for pt in corridor_pts:
+        if not waypoints or haversine_km(waypoints[-1][1], waypoints[-1][0], pt.lat, pt.lon) >= 35.0:
+            waypoints.append((round(pt.lon, 5), round(pt.lat, 5)))
     if direct_km > 750.0 and len(waypoints) < 2:
         return []
     return waypoints[:6]
+
+
+def _estimate_driving_hours(
+    lat1: float,
+    lon1: float,
+    lat2: float,
+    lon2: float,
+    direct_km: float,
+    fetch_osrm: bool = False,
+) -> Optional[float]:
+    """Estimate realistic highway driving duration (hours); uses OSRM when enabled, else offline road heuristic."""
+    if fetch_osrm:
+        url = f"https://router.project-osrm.org/route/v1/driving/{lon1:.4f},{lat1:.4f};{lon2:.4f},{lat2:.4f}"
+        try:
+            resp = requests.get(
+                url,
+                params={"overview": "false"},
+                timeout=6,
+                headers={"User-Agent": "travel-recap/0.1"},
+            )
+            if resp.status_code == 200:
+                routes = (resp.json() or {}).get("routes") or []
+                if routes and routes[0].get("duration"):
+                    return float(routes[0]["duration"]) / 3600.0
+                return None  # Explicitly unroutable by road (e.g. ocean/island)
+        except Exception:
+            pass
+    # Offline fallback: road detour factor ~1.18x at ~88 km/h sustained highway average
+    return (direct_km * 1.18) / 88.0
+
+
+def _classify_transit_mode(
+    *,
+    prev_cc: str,
+    curr_cc: str,
+    prev_region: str,
+    curr_region: str,
+    lat1: float,
+    lon1: float,
+    lat2: float,
+    lon2: float,
+    direct_km: float,
+    dt_hours: float,
+    is_hsr_kinematic: bool,
+    corridor_waypoints: Sequence[Tuple[float, float]],
+    flight_threshold_km: float,
+    fetch_osrm: bool = False,
+) -> str:
+    """Classify a leg as 'flight', 'train', or 'drive' using kinematics, door-to-door speed, and rail priors."""
+    is_hawaii_interisland = (prev_region == "HI" or curr_region == "HI") and direct_km > 60.0
+    if is_hawaii_interisland:
+        return "flight"
+
+    # 1. Proven high-speed rail from intermediate GPS corridor kinematics (145-380 km/h)
+    if is_hsr_kinematic:
+        return "train"
+
+    # 2. Proven highway roadtrip from intermediate roadside photos at driving speeds (<= 138 km/h)
+    if corridor_waypoints:
+        return "drive"
+
+    # 3. Same-day door-to-door kinematics (catches fast short-haul flights AND non-stop HSR/TGV/ICE/Acela!)
+    if 0.35 <= dt_hours <= 12.0 and direct_km >= 100.0:
+        avg_spd = direct_km / dt_hours
+        if avg_spd > 360.0 and direct_km >= 220.0:
+            return "flight"
+        if 100.0 <= direct_km <= 1500.0 and 115.0 <= avg_spd <= 360.0:
+            est_drive_h = _estimate_driving_hours(lat1, lon1, lat2, lon2, direct_km, fetch_osrm=fetch_osrm)
+            if est_drive_h is None:
+                return "flight"
+            # Beating realistic highway driving time by > 28% (while staying <= 360 km/h) is classic intercity rail
+            if dt_hours < est_drive_h * 0.72:
+                return "train"
+
+    # 4. High-rail-share corridors when overnight gaps mask door-to-door speed (no roadside car trail)
+    p_cc = (prev_cc or "").upper()
+    c_cc = (curr_cc or "").upper()
+    if p_cc and p_cc == c_cc and p_cc in HSR_DOMINANT_COUNTRIES and 120.0 <= direct_km <= 1400.0:
+        return "train"
+    if frozenset({p_cc, c_cc}) in EUROSTAR_COUNTRY_PAIRS and 120.0 <= direct_km <= 580.0:
+        return "train"
+
+    # 5. Standard distance threshold fallback
+    if direct_km > flight_threshold_km:
+        return "flight"
+    return "drive"
 
 
 def _looks_like_paper_or_document(img_path: Path) -> bool:
@@ -738,18 +852,27 @@ def build_trip_data(
                         lat,
                         lon,
                         dist_prev,
+                        start_anchor=prev_cluster.points[-1] if prev_cluster.points else None,
+                        end_anchor=cluster.points[0] if cluster.points else None,
                     )
 
-            if is_hawaii_interisland:
-                transport_mode = "flight"
-            elif is_hsr:
-                transport_mode = "train"
-            elif corridor_waypoints:
-                transport_mode = "drive"
-            elif dist_prev > config.flight_threshold_km:
-                transport_mode = "flight"
-            else:
-                transport_mode = "drive"
+            dt_hours = max(0.0, (cluster.start_time - prev_cluster.end_time).total_seconds() / 3600.0)
+            transport_mode = _classify_transit_mode(
+                prev_cc=str(prev_stop.get("country_code") or ""),
+                curr_cc=str(geo.get("country_code") or ""),
+                prev_region=str(prev_stop.get("region") or ""),
+                curr_region=str(geo.get("region") or ""),
+                lat1=prev_stop["lat"],
+                lon1=prev_stop["lon"],
+                lat2=lat,
+                lon2=lon,
+                direct_km=dist_prev,
+                dt_hours=dt_hours,
+                is_hsr_kinematic=is_hsr,
+                corridor_waypoints=corridor_waypoints,
+                flight_threshold_km=config.flight_threshold_km,
+                fetch_osrm=config.fetch_road_routes,
+            )
 
         photo_rel = photo_paths.get(hero.id, "") if (photo_paths and hero) else ""
         stops.append(

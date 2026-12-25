@@ -1092,14 +1092,22 @@ async function syncItinerary(edits, statusText = "Updating routes…") {
   return data.trip_data;
 }
 
+function pluralize(n, singular, plural) {
+  return `${n} ${n === 1 ? singular : plural}`;
+}
+
 function renderStopsTable(tripData) {
   const sum = tripData.summary || {};
   const units = tripData.units || "km";
   const factor = units === "mi" ? 0.621371192 : 1;
   const distDisp = Math.round((sum.total_km || 0) * factor).toLocaleString("en-US");
-  const trainsTxt = sum.total_trains ? ` · ${sum.total_trains} trains` : "";
+  const stopCount = (tripData.stops || []).length;
+  const trainsTxt = sum.total_trains ? ` · ${pluralize(sum.total_trains, "train", "trains")}` : "";
   document.getElementById("summary-line").textContent =
-    `${(tripData.stops || []).length} stops · ${distDisp} ${units} · ${sum.total_flights || 0} flights · ${sum.total_drives || 0} roadtrips${trainsTxt} · ${sum.unique_cities || 0} cities`;
+    `${pluralize(stopCount, "stop", "stops")} · ${distDisp} ${units} · ` +
+    `${pluralize(sum.total_flights || 0, "flight", "flights")} · ` +
+    `${pluralize(sum.total_drives || 0, "roadtrip", "roadtrips")}${trainsTxt} · ` +
+    `${pluralize(sum.unique_cities || 0, "city", "cities")}`;
 
   const tbody = document.getElementById("stops-body");
   tbody.innerHTML = "";

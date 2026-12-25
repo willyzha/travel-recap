@@ -10,6 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from core.clustering import (
+    _classify_transit_mode,
     _lookup_major_city_offline,
     build_trip_data,
     build_trip_data_from_itinerary,
@@ -200,3 +201,53 @@ def test_metro_rollup_and_consecutive_same_city_merge() -> None:
     assert labels == ["New York City, NY", "Salt Lake City, UT", "New York City, NY"]
     assert data["stops"][1]["photo_count"] == 20
     assert data["stops"][1]["uid"]
+
+
+def test_smart_transit_classification_train_vs_roadtrip_vs_flight() -> None:
+    # 1. Same-day TGV Paris -> Lyon (392 km in 2.1h vs ~5.2h drive) -> train with zero mid-trip photos
+    assert _classify_transit_mode(
+        prev_cc="FR", curr_cc="FR", prev_region="IDF", curr_region="ARA",
+        lat1=48.8566, lon1=2.3522, lat2=45.7640, lon2=4.8357,
+        direct_km=392.0, dt_hours=2.1, is_hsr_kinematic=False,
+        corridor_waypoints=[], flight_threshold_km=500.0, fetch_osrm=False,
+    ) == "train"
+
+    # 2. Same-day Paris -> Lyon taken leisurely over 6.5h -> drive (roadtrip)
+    assert _classify_transit_mode(
+        prev_cc="FR", curr_cc="FR", prev_region="IDF", curr_region="ARA",
+        lat1=48.8566, lon1=2.3522, lat2=45.7640, lon2=4.8357,
+        direct_km=392.0, dt_hours=6.5, is_hsr_kinematic=False,
+        corridor_waypoints=[], flight_threshold_km=500.0, fetch_osrm=False,
+    ) == "drive"
+
+    # 3. Eurostar London -> Paris (344 km, overnight photo gap) -> train
+    assert _classify_transit_mode(
+        prev_cc="GB", curr_cc="FR", prev_region="UK", curr_region="FR",
+        lat1=51.5074, lon1=-0.1278, lat2=48.8566, lon2=2.3522,
+        direct_km=344.0, dt_hours=18.0, is_hsr_kinematic=False,
+        corridor_waypoints=[], flight_threshold_km=500.0, fetch_osrm=False,
+    ) == "train"
+
+    # 4. Shinkansen Tokyo -> Kyoto (370 km, overnight photo gap) -> train
+    assert _classify_transit_mode(
+        prev_cc="JP", curr_cc="JP", prev_region="JP", curr_region="JP",
+        lat1=35.6762, lon1=139.6503, lat2=35.0116, lon2=135.7681,
+        direct_km=370.0, dt_hours=18.0, is_hsr_kinematic=False,
+        corridor_waypoints=[], flight_threshold_km=500.0, fetch_osrm=False,
+    ) == "train"
+
+    # 5. Fast short-haul flight LA -> Las Vegas (370 km in 0.85h = 435 km/h) -> flight despite <= 500 km
+    assert _classify_transit_mode(
+        prev_cc="US", curr_cc="US", prev_region="CA", curr_region="NV",
+        lat1=34.0522, lon1=-118.2437, lat2=36.1699, lon2=-115.1398,
+        direct_km=370.0, dt_hours=0.85, is_hsr_kinematic=False,
+        corridor_waypoints=[], flight_threshold_km=500.0, fetch_osrm=False,
+    ) == "flight"
+
+    # 6. Long roadtrip Seattle -> Boise (650 km with highway stops) -> drive despite > 500 km
+    assert _classify_transit_mode(
+        prev_cc="US", curr_cc="US", prev_region="WA", curr_region="ID",
+        lat1=47.6062, lon1=-122.3321, lat2=43.6150, lon2=-116.2023,
+        direct_km=650.0, dt_hours=8.5, is_hsr_kinematic=False,
+        corridor_waypoints=[(-118.7886, 45.6721)], flight_threshold_km=500.0, fetch_osrm=False,
+    ) == "drive"

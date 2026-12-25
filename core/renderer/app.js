@@ -668,8 +668,22 @@
     const elStatBoxTrains = document.getElementById("stat-box-trains");
     const elStatTrains = document.getElementById("stat-trains");
     const elStatCities = document.getElementById("stat-cities");
+    const elLabelFlights = document.getElementById("label-flights");
+    const elLabelDrives = document.getElementById("label-drives");
+    const elLabelTrains = document.getElementById("label-trains");
+    const elLabelCities = document.getElementById("label-cities");
     const elStatFurthestCity = document.getElementById("stat-furthest-city");
     const elStatFurthestDist = document.getElementById("stat-furthest-dist");
+
+    // Set singular/plural labels cleanly from final totals so labels never flicker during count-up
+    const finalFlights = summary.total_flights || 0;
+    const finalDrives = summary.total_drives || 0;
+    const finalTrains = summary.total_trains || 0;
+    const finalCities = summary.unique_cities || 0;
+    if (elLabelFlights) elLabelFlights.textContent = finalFlights === 1 ? "Flight" : "Flights";
+    if (elLabelDrives) elLabelDrives.textContent = finalDrives === 1 ? "Roadtrip" : "Roadtrips";
+    if (elLabelTrains) elLabelTrains.textContent = finalTrains === 1 ? "Train" : "Trains";
+    if (elLabelCities) elLabelCities.textContent = finalCities === 1 ? "Unique City" : "Unique Cities";
 
     let currentPhotoSrc = "";
 

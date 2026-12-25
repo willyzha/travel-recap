@@ -338,50 +338,56 @@ body.theme-editorial .intro-subtitle {
   text-shadow: 0 6px 24px rgba(0, 0, 0, 0.62);
 }
 
-/* Editorial Outro Summary Card (Unboxed Documentary Scrim) */
+/* Editorial Outro Summary Card (Split Layout: Top in Portrait, Left in Landscape — Globe Unobstructed!) */
 body.theme-editorial #outro-card {
-  background: radial-gradient(circle at 50% 50%, rgba(10, 9, 8, 0.42) 0%, rgba(5, 4, 3, 0.68) 100%);
-  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.85);
+  background: linear-gradient(
+    to bottom,
+    rgba(9, 8, 6, 0.90) 0%,
+    rgba(9, 8, 6, 0.78) 32%,
+    rgba(9, 8, 6, 0.34) 46%,
+    rgba(9, 8, 6, 0.0) 56%
+  );
+  text-shadow: 0 4px 22px rgba(0, 0, 0, 0.82);
 }
 
 body.theme-editorial .outro-inner {
-  width: min(88vw, 760px);
-  padding: clamp(24px, 3.8vmin, 44px);
+  width: min(90vw, 860px);
+  padding: clamp(22px, 3.2vh, 46px) clamp(24px, 4vw, 48px) clamp(12px, 2vh, 24px);
 }
 
 body.theme-editorial .outro-eyebrow {
   font-family: var(--font-editorial-sans);
-  font-size: clamp(12px, 1.3vmin, 16px);
+  font-size: clamp(12px, 1.2vmin, 15px);
   font-weight: 500;
   letter-spacing: 0.28em;
   text-transform: uppercase;
   color: rgba(248, 243, 232, 0.72);
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 body.theme-editorial .outro-title {
   font-family: var(--font-serif);
-  font-size: clamp(36px, 5vmin, 62px);
+  font-size: clamp(32px, 4.4vmin, 54px);
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--ink-cream);
-  margin-bottom: 24px;
+  margin-bottom: 16px;
 }
 
 body.theme-editorial .outro-subtitle {
   font-family: var(--font-serif);
   font-style: italic;
-  margin-top: -16px;
-  margin-bottom: 26px;
-  font-size: clamp(18px, 2.2vmin, 28px);
+  margin-top: -10px;
+  margin-bottom: 18px;
+  font-size: clamp(17px, 2.0vmin, 26px);
   color: var(--ink-cream-soft);
 }
 
 body.theme-editorial .stat-hero-value {
   font-family: var(--font-serif);
-  font-size: clamp(54px, 7.6vmin, 96px);
+  font-size: clamp(46px, 6.8vmin, 84px);
   font-weight: 700;
-  line-height: 1.04;
+  line-height: 1.02;
   color: var(--ink-cream);
   font-variant-numeric: tabular-nums;
 }
@@ -398,40 +404,40 @@ body.theme-editorial .stat-unit {
 body.theme-editorial .outro-rule {
   width: 100%;
   height: 1px;
-  margin: clamp(20px, 2.8vmin, 32px) 0;
+  margin: clamp(14px, 2.0vmin, 24px) 0;
   background: rgba(248, 243, 232, 0.22);
 }
 
 body.theme-editorial .stat-value {
   font-family: var(--font-serif);
-  font-size: clamp(34px, 4.8vmin, 58px);
+  font-size: clamp(30px, 4.2vmin, 50px);
   font-weight: 700;
   color: var(--ink-cream);
   font-variant-numeric: tabular-nums;
 }
 
 body.theme-editorial .stat-label {
-  margin-top: 6px;
+  margin-top: 5px;
   font-family: var(--font-editorial-sans);
-  font-size: clamp(11px, 1.15vmin, 14px);
+  font-size: clamp(10px, 1.05vmin, 13px);
   font-weight: 500;
-  letter-spacing: 0.2em;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
   color: var(--ink-cream-muted);
 }
 
 body.theme-editorial .stat-furthest-city {
-  margin-top: 10px;
+  margin-top: 6px;
   font-family: var(--font-serif);
-  font-size: clamp(28px, 3.8vmin, 48px);
+  font-size: clamp(24px, 3.2vmin, 40px);
   font-weight: 700;
   color: var(--ink-cream);
 }
 
 body.theme-editorial .stat-furthest-dist {
-  margin-top: 6px;
+  margin-top: 4px;
   font-family: var(--font-editorial-sans);
-  font-size: clamp(14px, 1.55vmin, 20px);
+  font-size: clamp(13px, 1.45vmin, 18px);
   font-weight: 500;
   letter-spacing: 0.08em;
   color: #e8a47c;
@@ -663,19 +669,25 @@ body.theme-apple .intro-subtitle {
   color: rgba(255, 255, 255, 0.84);
 }
 
-/* Apple Outro Summary Card */
+/* Apple Outro Summary Card (Split Layout: Top in Portrait, Left in Landscape) */
 body.theme-apple #outro-card {
-  background: radial-gradient(circle at 50% 50%, rgba(4, 6, 10, 0.40) 0%, rgba(2, 3, 6, 0.66) 100%);
-  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.85);
+  background: linear-gradient(
+    to bottom,
+    rgba(4, 6, 10, 0.88) 0%,
+    rgba(4, 6, 10, 0.76) 32%,
+    rgba(4, 6, 10, 0.30) 46%,
+    rgba(4, 6, 10, 0.0) 56%
+  );
+  text-shadow: 0 4px 22px rgba(0, 0, 0, 0.82);
 }
 
 body.theme-apple .outro-inner {
-  width: min(88vw, 760px);
-  padding: clamp(24px, 3.8vmin, 44px);
+  width: min(90vw, 860px);
+  padding: clamp(22px, 3.2vh, 46px) clamp(24px, 4vw, 48px) clamp(12px, 2vh, 24px);
 }
 
 body.theme-apple .outro-eyebrow {
-  font-size: clamp(12px, 1.3vmin, 16px);
+  font-size: clamp(12px, 1.2vmin, 15px);
   font-weight: 600;
   letter-spacing: 0.18em;
   text-transform: uppercase;
@@ -684,23 +696,23 @@ body.theme-apple .outro-eyebrow {
 }
 
 body.theme-apple .outro-title {
-  font-size: clamp(34px, 4.8vmin, 58px);
+  font-size: clamp(32px, 4.4vmin, 52px);
   font-weight: 800;
   letter-spacing: -0.035em;
   color: #ffffff;
-  margin-bottom: 24px;
+  margin-bottom: 16px;
 }
 
 body.theme-apple .outro-subtitle {
-  margin-top: -16px;
-  margin-bottom: 24px;
-  font-size: clamp(16px, 2vmin, 24px);
+  margin-top: -10px;
+  margin-bottom: 18px;
+  font-size: clamp(16px, 1.9vmin, 24px);
   font-weight: 500;
   color: rgba(255, 255, 255, 0.72);
 }
 
 body.theme-apple .stat-hero-value {
-  font-size: clamp(54px, 7.6vmin, 96px);
+  font-size: clamp(46px, 6.8vmin, 84px);
   font-weight: 800;
   letter-spacing: -0.04em;
   line-height: 1.02;
@@ -718,12 +730,12 @@ body.theme-apple .stat-unit {
 body.theme-apple .outro-rule {
   width: 100%;
   height: 1px;
-  margin: clamp(20px, 2.8vmin, 32px) 0;
+  margin: clamp(14px, 2.0vmin, 24px) 0;
   background: rgba(255, 255, 255, 0.18);
 }
 
 body.theme-apple .stat-value {
-  font-size: clamp(34px, 4.8vmin, 58px);
+  font-size: clamp(30px, 4.2vmin, 50px);
   font-weight: 800;
   letter-spacing: -0.03em;
   color: #ffffff;
@@ -731,8 +743,8 @@ body.theme-apple .stat-value {
 }
 
 body.theme-apple .stat-label {
-  margin-top: 6px;
-  font-size: clamp(11px, 1.15vmin, 14px);
+  margin-top: 5px;
+  font-size: clamp(10px, 1.05vmin, 13px);
   font-weight: 600;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -740,16 +752,16 @@ body.theme-apple .stat-label {
 }
 
 body.theme-apple .stat-furthest-city {
-  margin-top: 10px;
-  font-size: clamp(28px, 3.8vmin, 46px);
+  margin-top: 6px;
+  font-size: clamp(24px, 3.2vmin, 40px);
   font-weight: 800;
   letter-spacing: -0.03em;
   color: #ffffff;
 }
 
 body.theme-apple .stat-furthest-dist {
-  margin-top: 6px;
-  font-size: clamp(14px, 1.55vmin, 20px);
+  margin-top: 4px;
+  font-size: clamp(13px, 1.45vmin, 18px);
   font-weight: 600;
   color: rgba(255, 255, 255, 0.72);
 }
@@ -766,10 +778,10 @@ body.theme-apple .stat-furthest-dist {
   will-change: transform;
 }
 
-#intro-card,
-#outro-card {
+#intro-card {
   position: absolute;
   inset: 0;
+  z-index: 20;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -777,12 +789,16 @@ body.theme-apple .stat-furthest-dist {
   padding: clamp(28px, 4vw, 64px);
 }
 
-#intro-card {
-  z-index: 20;
-}
-
 #outro-card {
+  position: absolute;
+  inset: 0;
   z-index: 22;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  text-align: center;
+  padding: clamp(44px, 5.2vh, 96px) clamp(24px, 4vw, 56px) 0;
+  pointer-events: none;
 }
 
 .intro-inner,
@@ -794,7 +810,7 @@ body.theme-apple .stat-furthest-dist {
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: clamp(12px, 2vmin, 28px);
+  gap: clamp(10px, 1.8vmin, 24px);
 }
 
 .stats-grid.has-trains {
@@ -802,17 +818,10 @@ body.theme-apple .stat-furthest-dist {
 }
 
 .stat-box {
-  padding: 6px 4px;
+  padding: 4px 2px;
 }
 
-@media (max-aspect-ratio: 9/10) {
-  .stats-grid.has-trains {
-    grid-template-columns: repeat(2, 1fr);
-    row-gap: 24px;
-  }
-}
-
-/* Landscape (16:9) positioning */
+/* Landscape (16:9) positioning — Outro Summary on Left, Full 3D Globe on Right */
 @media (min-aspect-ratio: 11/10) {
   body.theme-editorial #photo-card,
   body.theme-apple #photo-card {
@@ -829,6 +838,44 @@ body.theme-apple .stat-furthest-dist {
 
   body.theme-apple #location-banner {
     bottom: clamp(128px, 13vh, 168px);
+  }
+
+  #outro-card {
+    align-items: center;
+    justify-content: flex-start;
+    text-align: left;
+    padding: clamp(32px, 5vh, 64px) clamp(36px, 4.5vw, 84px);
+  }
+
+  body.theme-editorial #outro-card {
+    background: linear-gradient(
+      to right,
+      rgba(9, 8, 6, 0.90) 0%,
+      rgba(9, 8, 6, 0.80) 32%,
+      rgba(9, 8, 6, 0.34) 44%,
+      rgba(9, 8, 6, 0.0) 54%
+    );
+  }
+
+  body.theme-apple #outro-card {
+    background: linear-gradient(
+      to right,
+      rgba(4, 6, 10, 0.88) 0%,
+      rgba(4, 6, 10, 0.78) 32%,
+      rgba(4, 6, 10, 0.30) 44%,
+      rgba(4, 6, 10, 0.0) 54%
+    );
+  }
+
+  body.theme-editorial .outro-inner,
+  body.theme-apple .outro-inner {
+    width: min(39vw, 680px);
+    padding: 0;
+  }
+
+  .stats-grid.has-trains {
+    grid-template-columns: repeat(2, 1fr);
+    row-gap: 18px;
   }
 }
 

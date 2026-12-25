@@ -550,15 +550,33 @@
     const timeline = buildTimeline(stops, INTRO_SEC, DURATION_SEC, OUTRO_SEC, preloadedImages, mapOnlyMode);
     const startCenter = stops.length ? [stops[0].lon, stops[0].lat] : [-122.206, 47.6769];
 
-    // Geographic mean center for outro overview
+    // Geographic mean center & angular spread for outro overview framing
     let overviewCenter = startCenter;
+    let overviewSpreadDeg = 20;
     if (stops.length) {
       let sx = 0, sy = 0, sz = 0;
+      const stopVecs = [];
       for (const s of stops) {
         const v = lonLatToVec3(s.lon, s.lat);
+        stopVecs.push(v);
         sx += v[0]; sy += v[1]; sz += v[2];
       }
       overviewCenter = vec3ToLonLat([sx, sy, sz]);
+      const ovVec = lonLatToVec3(overviewCenter[0], overviewCenter[1]);
+      let maxAng = 0;
+      for (const v of stopVecs) {
+        const ang = Math.acos(clamp(dot3(v, ovVec), -1, 1)) * RAD2DEG;
+        if (ang > maxAng) maxAng = ang;
+      }
+      overviewSpreadDeg = maxAng;
+    }
+
+    function computeOutroZoom(isPortrait) {
+      // Fit the entire year's travel web + full circular globe horizon inside the bottom (portrait) or right (landscape) pane
+      if (overviewSpreadDeg > 60) return isPortrait ? 0.98 : 1.04;
+      if (overviewSpreadDeg > 38) return isPortrait ? 1.38 : 1.48;
+      if (overviewSpreadDeg > 20) return isPortrait ? 1.85 : 2.00;
+      return isPortrait ? 2.35 : 2.50;
     }
 
     // Initialize MapLibre GL JS v5 with ESRI World Imagery satellite raster tiles
@@ -620,6 +638,7 @@
     });
 
     // DOM handles
+    const elVignette = document.getElementById("vignette");
     const elPhotoCard = document.getElementById("photo-card");
     const elPhotoImg = document.getElementById("photo-img");
     const elPhotoCity = document.getElementById("photo-city");
@@ -787,8 +806,9 @@
 
       const center = map.getCenter();
       const centerVec = lonLatToVec3(center.lng, center.lat);
-      const scx = w * 0.5;
-      const scy = h * 0.5;
+      const centerPx = map.project(center);
+      const scx = Number.isFinite(centerPx.x) ? centerPx.x : w * 0.5;
+      const scy = Number.isFinite(centerPx.y) ? centerPx.y : h * 0.5;
 
       const inkCasingActive = "rgba(8, 12, 18, 0.86)";
       const inkCasingDone = "rgba(8, 12, 18, 0.72)";
@@ -907,11 +927,21 @@
       // 2. Draw clean cartographic dots, gentle arrival ring & direct unboxed text labels
       if (state.showPins) {
         const seenLabels = new Set();
+        const placedLabelBoxes = [];
         const labelFontFamily = IS_EDITORIAL
           ? '"DM Sans", sans-serif'
           : '"Plus Jakarta Sans", sans-serif';
 
-        for (const stop of state.visitedStops) {
+        // Prioritize active stop, home base, and photo stops first so collision avoidance keeps key cities legible
+        const orderedStops = state.showAllLabels
+          ? [...state.visitedStops].sort((a, b) => {
+              const pa = (state.activeStopIdx === a.index ? 4 : 0) + (a.is_home_base ? 2 : 0) + (!a.skip_photo ? 1 : 0);
+              const pb = (state.activeStopIdx === b.index ? 4 : 0) + (b.is_home_base ? 2 : 0) + (!b.skip_photo ? 1 : 0);
+              return pb - pa;
+            })
+          : state.visitedStops;
+
+        for (const stop of orderedStops) {
           const isCurrent = state.activeStopIdx === stop.index;
           if (!isCurrent && seenLabels.has(stop.label)) continue;
           seenLabels.add(stop.label);
@@ -947,7 +977,7 @@
           arcCtx.stroke();
           arcCtx.restore();
 
-          // Direct cartographic uppercase city text with dark ink halo (ZERO black pill bubbles!)
+          // Direct cartographic uppercase city text with dark ink halo & collision avoidance in full-globe overview
           if (isCurrent || state.showAllLabels) {
             const text = (stop.city || stop.label || "").toUpperCase();
             arcCtx.save();
@@ -957,16 +987,28 @@
             if ("letterSpacing" in arcCtx) {
               arcCtx.letterSpacing = isCurrent ? "0.14em" : "0.12em";
             }
-            arcCtx.textBaseline = "middle";
-            arcCtx.lineJoin = "round";
-            arcCtx.lineWidth = isCurrent ? 4.8 : 3.6;
-            arcCtx.strokeStyle = "rgba(8, 10, 14, 0.84)";
-            arcCtx.strokeText(text, sp.x + 14, sp.y + 0.5);
+            const tw = arcCtx.measureText(text).width + 10;
+            const th = isCurrent ? 22 : 17;
+            // Flip label to left of pin if too close to right viewport edge
+            const flipLeft = sp.x + 14 + tw > w - 16;
+            const tx = flipLeft ? (sp.x - 14 - tw + 10) : (sp.x + 14);
+            const box = { x0: tx - 4, y0: sp.y - th * 0.55, x1: tx + tw, y1: sp.y + th * 0.55 };
+            const collides = !isCurrent && placedLabelBoxes.some(
+              (b) => !(box.x1 < b.x0 || box.x0 > b.x1 || box.y1 < b.y0 || box.y0 > b.y1)
+            );
+            if (!collides) {
+              placedLabelBoxes.push(box);
+              arcCtx.textBaseline = "middle";
+              arcCtx.lineJoin = "round";
+              arcCtx.lineWidth = isCurrent ? 4.8 : 3.6;
+              arcCtx.strokeStyle = "rgba(8, 10, 14, 0.84)";
+              arcCtx.strokeText(text, tx, sp.y + 0.5);
 
-            arcCtx.fillStyle = isCurrent
-              ? (IS_EDITORIAL ? "#fbf7ef" : "#ffffff")
-              : (IS_EDITORIAL ? "rgba(248, 243, 232, 0.82)" : "rgba(255, 255, 255, 0.78)");
-            arcCtx.fillText(text, sp.x + 14, sp.y + 0.5);
+              arcCtx.fillStyle = isCurrent
+                ? (IS_EDITORIAL ? "#fbf7ef" : "#ffffff")
+                : (IS_EDITORIAL ? "rgba(248, 243, 232, 0.86)" : "rgba(255, 255, 255, 0.82)");
+              arcCtx.fillText(text, tx, sp.y + 0.5);
+            }
             arcCtx.restore();
           }
         }
@@ -1020,6 +1062,7 @@
         const introFadeOut = 1 - smoothstep((u - 0.74) / 0.26);
         const alpha = introFadeIn * introFadeOut;
 
+        if (elVignette) elVignette.style.opacity = "1";
         elIntroCard.classList.remove("hidden");
         elIntroCard.style.opacity = alpha.toFixed(4);
         elIntroInner.style.transform = `translateY(${lerp(20, 0, easeOutCubic(u / 0.36)).toFixed(1)}px) scale(${lerp(0.96, 1.01, u).toFixed(4)})`;
@@ -1038,13 +1081,17 @@
           zoom,
           pitch: lerp(10, 32, easeInOutCubic(u)),
           bearing: lerp(-6, computeSteadyBearing(INTRO_SEC), easeInOutCubic(u)),
+          padding: { top: 0, bottom: 0, left: 0, right: 0 },
         });
       }
-      // ---------- PHASE 3: OUTRO SUMMARY STATS CARD ----------
+      // ---------- PHASE 3: OUTRO SUMMARY STATS + FULL GLOBE SPLIT ----------
       else if (t >= timeline.journeyEnd) {
         const u = (t - timeline.journeyEnd) / Math.max(0.01, OUTRO_SEC);
         const cardAlpha = smoothstep(u / 0.26);
         const countU = easeOutCubic(clamp((u - 0.08) / 0.45, 0, 1));
+
+        // Fade out the bottom-heavy journey vignette so the outro globe & all tracks shine cleanly
+        if (elVignette) elVignette.style.opacity = (1 - cardAlpha).toFixed(4);
 
         elIntroCard.classList.add("hidden");
         elPhotoCard.classList.add("hidden");
@@ -1053,7 +1100,11 @@
 
         elOutroCard.classList.remove("hidden");
         elOutroCard.style.opacity = cardAlpha.toFixed(4);
-        elOutroInner.style.transform = `translateY(${lerp(24, 0, easeOutCubic(u / 0.32)).toFixed(1)}px)`;
+        if (isPortrait) {
+          elOutroInner.style.transform = `translateY(${lerp(-18, 0, easeOutCubic(u / 0.32)).toFixed(1)}px)`;
+        } else {
+          elOutroInner.style.transform = `translateX(${lerp(-22, 0, easeOutCubic(u / 0.32)).toFixed(1)}px)`;
+        }
 
         elStatKm.textContent = Math.round((summary.total_km || 0) * distFactor * countU).toLocaleString("en-US");
         elStatFlights.textContent = Math.round((summary.total_flights || 0) * countU).toLocaleString("en-US");
@@ -1082,19 +1133,39 @@
         }
 
         const lastStop = stops[stops.length - 1] || { lon: overviewCenter[0], lat: overviewCenter[1], skip_photo: true, index: -1 };
-        const pullU = easeInOutCubic(clamp(u / 0.45, 0, 1));
+        const pullU = easeInOutCubic(clamp(u / 0.42, 0, 1));
         const camLL = slerpLonLat([lastStop.lon, lastStop.lat], overviewCenter, pullU);
-        const orbitLon = camLL[0] + u * 15;
+        // Gentle centered orbit keeps every route leg framed cleanly inside the visible globe pane
+        const orbitLon = camLL[0] + lerp(-3, 5, u) * pullU;
         const startOutroZoom = stops.length ? computeStopZoom(lastStop, isPortrait) : (isPortrait ? 4.8 : 5.2);
+        const targetOutroZoom = computeOutroZoom(isPortrait);
+
+        // Shift globe cleanly into the bottom pane (Portrait) or right pane (Landscape) with balanced margins
+        const outroPadding = isPortrait
+          ? {
+              top: Math.round(window.innerHeight * 0.37 * pullU),
+              bottom: Math.round(window.innerHeight * 0.05 * pullU),
+              left: 0,
+              right: 0,
+            }
+          : {
+              top: Math.round(window.innerHeight * 0.04 * pullU),
+              bottom: Math.round(window.innerHeight * 0.04 * pullU),
+              left: Math.round(window.innerWidth * 0.41 * pullU),
+              right: Math.round(window.innerWidth * 0.04 * pullU),
+            };
+
         map.jumpTo({
           center: [orbitLon, camLL[1]],
-          zoom: lerp(startOutroZoom, isPortrait ? 1.85 : 2.15, pullU),
-          pitch: lerp(32, 12, pullU),
+          zoom: lerp(startOutroZoom, targetOutroZoom, pullU),
+          pitch: lerp(32, 10, pullU),
           bearing: lerp(computeSteadyBearing(timeline.journeyEnd), 0, pullU),
+          padding: outroPadding,
         });
       }
       // ---------- PHASE 2: CHRONOLOGICAL JOURNEY ----------
       else {
+        if (elVignette) elVignette.style.opacity = "1";
         elIntroCard.classList.add("hidden");
         elOutroCard.classList.add("hidden");
         elTimelineBar.classList.remove("hidden");
@@ -1141,6 +1212,7 @@
             zoom: baseZoom + zoomPulse,
             pitch: isSpotlight ? 34 : 32,
             bearing: computeSteadyBearing(t),
+            padding: { top: 0, bottom: 0, left: 0, right: 0 },
           });
 
           // Quiet odometer only — no jittery A -> B text churn!
@@ -1219,6 +1291,7 @@
             zoom: camZoom,
             pitch: camPitch,
             bearing: computeSteadyBearing(t),
+            padding: { top: 0, bottom: 0, left: 0, right: 0 },
           });
 
           const liveKm = lerp(activeSeg.cumKmStart, activeSeg.cumKmEnd, u);

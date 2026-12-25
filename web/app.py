@@ -24,13 +24,13 @@ from core.clustering import (
     search_cities_offline,
     upload_video_to_immich,
 )
-from core.config import Config, DEFAULT_HOME_BASES, HomeBase, PROJECT_ROOT, RENDERER_DIR
+from core.config import Config, DEFAULT_HOME_BASES, HomeBase, IS_FROZEN, PROJECT_ROOT, RENDERER_DIR
 from core.models import haversine_km
 from core.providers.immich import ImmichClient
 from core.render_video import ffmpeg_supports_encoder, render_video, resolve_ffmpeg_binary
 from web.jobs import JobManager, JobState
 
-WEB_DIR = Path(__file__).resolve().parent
+WEB_DIR = PROJECT_ROOT / "web"
 STATIC_DIR = WEB_DIR / "static"
 
 JOBS_ROOT_ENV = os.getenv("RECAP_JOBS_DIR", "").strip()
@@ -379,7 +379,9 @@ def start_render(job_id: str, req: RenderRequest) -> Dict[str, Any]:
                 progress=pct,
             )
 
-        mp4 = render_video(config=j.config, workers=1 if j.config.use_nvenc else 0, progress_cb=_on_frame)
+        # Keep single-process worker when frozen in PyInstaller desktop bundles to avoid spawning duplicate GUI processes
+        render_workers = 1 if (j.config.use_nvenc or IS_FROZEN) else 0
+        mp4 = render_video(config=j.config, workers=render_workers, progress_cb=_on_frame)
         j.output_path = mp4
 
         if export_dir is not None:

@@ -1,0 +1,37 @@
+; Inno Setup script for Travel Recap Windows x86_64 Installer
+#ifndef MyAppVersion
+  #define MyAppVersion "0.1.1"
+#endif
+
+[Setup]
+AppId={{8F2E4C9A-7B1D-4E53-9A14-3C7D8E2F1A09}
+AppName=Travel Recap
+AppVersion={#MyAppVersion}
+AppPublisher=Willy Zhang
+AppPublisherURL=https://github.com/willyzha/travel-recap
+DefaultDirName={autopf}\Travel Recap
+DefaultGroupName=Travel Recap
+PrivilegesRequired=lowest
+OutputDir=..\release_out
+OutputBaseFilename=TravelRecap-windows-x86_64-setup
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+
+[Files]
+Source: "..\dist\TravelRecap\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{group}\Travel Recap"; Filename: "{app}\TravelRecap.exe"
+Name: "{autodesktop}\Travel Recap"; Filename: "{app}\TravelRecap.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\TravelRecap.exe"; Description: "{cm:LaunchProgram,Travel Recap}"; Flags: nowait postinstall skipifsilent

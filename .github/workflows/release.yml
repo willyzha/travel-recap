@@ -16,11 +16,11 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            artifact: TravelRecap-linux-x86_64.tar.gz
+            platform: linux
           - os: macos-latest
-            artifact: TravelRecap-macos-arm64.tar.gz
+            platform: macos
           - os: windows-latest
-            artifact: TravelRecap-windows-x86_64.zip
+            platform: windows
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -33,17 +33,35 @@ jobs:
           pip install -e ".[desktop]"
       - name: Build desktop bundle
         run: python desktop/build_desktop.py
-      - name: Archive bundle (Unix)
-        if: runner.os != 'Windows'
-        run: tar -czf ${{ matrix.artifact }} -C dist .
-      - name: Archive bundle (Windows)
-        if: runner.os == 'Windows'
+
+      - name: Package macOS DMG installer
+        if: matrix.platform == 'macos'
+        run: |
+          mkdir -p release_out dmg_stage
+          cp -R dist/TravelRecap.app dmg_stage/
+          ln -s /Applications dmg_stage/Applications
+          hdiutil create -volname "Travel Recap" -srcfolder dmg_stage -ov -format UDZO release_out/TravelRecap-macos-arm64.dmg
+
+      - name: Package Windows Setup EXE + Portable ZIP
+        if: matrix.platform == 'windows'
         shell: pwsh
-        run: Compress-Archive -Path dist/* -DestinationPath ${{ matrix.artifact }}
+        run: |
+          New-Item -ItemType Directory -Force -Path release_out | Out-Null
+          $ver = "${{ github.ref_name }}" -replace '^v',''
+          if (-not $ver -or $ver -eq 'main') { $ver = "0.1.1" }
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$ver" desktop\installer.iss
+          Compress-Archive -Path dist\TravelRecap\* -DestinationPath release_out\TravelRecap-windows-x86_64.zip
+
+      - name: Package Linux archive
+        if: matrix.platform == 'linux'
+        run: |
+          mkdir -p release_out
+          tar -czf release_out/TravelRecap-linux-x86_64.tar.gz -C dist TravelRecap
+
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact }}
-          path: ${{ matrix.artifact }}
+          name: desktop-${{ matrix.platform }}
+          path: release_out/*
 
   release:
     needs: build-desktop

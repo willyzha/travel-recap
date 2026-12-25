@@ -4,18 +4,27 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import List, Optional, Tuple
 
 from dotenv import load_dotenv
 
-CORE_DIR = Path(__file__).resolve().parent
-PROJECT_ROOT = CORE_DIR.parent
-DATA_DIR = PROJECT_ROOT / "data"
-PHOTOS_DIR = PROJECT_ROOT / "assets" / "photos"
+IS_FROZEN = bool(getattr(sys, "frozen", False))
+if IS_FROZEN and hasattr(sys, "_MEIPASS"):
+    PROJECT_ROOT = Path(sys._MEIPASS)  # type: ignore[attr-defined]
+    CORE_DIR = PROJECT_ROOT / "core"
+    _WRITABLE_ROOT = Path.home() / ".cache" / "travel-recap"
+else:
+    CORE_DIR = Path(__file__).resolve().parent
+    PROJECT_ROOT = CORE_DIR.parent
+    _WRITABLE_ROOT = PROJECT_ROOT
+
+DATA_DIR = _WRITABLE_ROOT / "data"
+PHOTOS_DIR = _WRITABLE_ROOT / "assets" / "photos"
 RENDERER_DIR = CORE_DIR / "renderer"
-OUTPUT_DIR = PROJECT_ROOT / "output"
+OUTPUT_DIR = _WRITABLE_ROOT / "output"
 
 
 @dataclass(frozen=True)

@@ -8,6 +8,7 @@ can select any local photo folder and output folder with zero Immich dependency.
 
 from __future__ import annotations
 
+import multiprocessing
 import os
 import platform
 import socket
@@ -121,4 +122,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()
     raise SystemExit(main())

@@ -11,7 +11,7 @@
   --ink-cream: #fbf7ef;
   --ink-cream-soft: rgba(248, 243, 232, 0.78);
   --ink-cream-muted: rgba(248, 243, 232, 0.54);
-  --accent-flight: #fbf7ef;
+  --accent-flight: #5cc8f5;
   --accent-drive: #e8844c;
   --accent-train: #49b88e;
 }
@@ -340,7 +340,8 @@ body.theme-editorial .intro-subtitle {
 
 /* Editorial Outro Summary Card (Unboxed Documentary Scrim) */
 body.theme-editorial #outro-card {
-  background: radial-gradient(circle at 50% 50%, rgba(10, 9, 8, 0.64) 0%, rgba(5, 4, 3, 0.88) 100%);
+  background: radial-gradient(circle at 50% 50%, rgba(10, 9, 8, 0.42) 0%, rgba(5, 4, 3, 0.68) 100%);
+  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.85);
 }
 
 body.theme-editorial .outro-inner {
@@ -664,7 +665,8 @@ body.theme-apple .intro-subtitle {
 
 /* Apple Outro Summary Card */
 body.theme-apple #outro-card {
-  background: radial-gradient(circle at 50% 50%, rgba(4, 6, 10, 0.60) 0%, rgba(2, 3, 6, 0.86) 100%);
+  background: radial-gradient(circle at 50% 50%, rgba(4, 6, 10, 0.40) 0%, rgba(2, 3, 6, 0.66) 100%);
+  text-shadow: 0 4px 24px rgba(0, 0, 0, 0.85);
 }
 
 body.theme-apple .outro-inner {

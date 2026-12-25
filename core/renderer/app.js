@@ -790,10 +790,10 @@
       const scx = w * 0.5;
       const scy = h * 0.5;
 
-      const inkCasingActive = "rgba(10, 12, 16, 0.80)";
-      const inkCasingDone = "rgba(10, 12, 16, 0.54)";
+      const inkCasingActive = "rgba(8, 12, 18, 0.86)";
+      const inkCasingDone = "rgba(8, 12, 18, 0.72)";
 
-      // 1. Draw completed + active routes with refined cartographic palettes (zero neon glow)
+      // 1. Draw completed + active routes with high-contrast cartographic palettes so full-year history stays crisp
       for (const leg of state.drawnLegs) {
         if (leg.mode === "drive") {
           const roadSlice = leg.isRoadPolyline && leg.pathCum
@@ -808,14 +808,14 @@
 
           // Crisp dark ink casing
           arcCtx.strokeStyle = leg.isActive ? inkCasingActive : inkCasingDone;
-          arcCtx.lineWidth = leg.isActive ? 7.8 : 5.2;
+          arcCtx.lineWidth = leg.isActive ? 8.8 : 6.4;
           strokeVisibleSegments(groundPts, maxJumpPx);
 
-          // Refined terracotta (Editorial) or warm alabaster-gold (Apple) road line
+          // Rich terracotta (Editorial) or warm amber-gold (Apple) road line
           arcCtx.strokeStyle = IS_EDITORIAL
-            ? (leg.isActive ? "#e8844c" : "rgba(232, 132, 76, 0.72)")
-            : (leg.isActive ? "#f5d08a" : "rgba(245, 208, 138, 0.66)");
-          arcCtx.lineWidth = leg.isActive ? 3.8 : 2.5;
+            ? (leg.isActive ? "#f08a4b" : "rgba(236, 134, 72, 0.92)")
+            : (leg.isActive ? "#fbbf24" : "rgba(248, 202, 108, 0.90)");
+          arcCtx.lineWidth = leg.isActive ? 4.6 : 3.3;
           strokeVisibleSegments(groundPts, maxJumpPx);
           arcCtx.restore();
         } else if (leg.mode === "train") {
@@ -831,28 +831,28 @@
 
           // Dark ink railbed casing
           arcCtx.strokeStyle = leg.isActive ? inkCasingActive : inkCasingDone;
-          arcCtx.lineWidth = leg.isActive ? 8.2 : 5.4;
+          arcCtx.lineWidth = leg.isActive ? 9.2 : 6.8;
           strokeVisibleSegments(groundPts, maxJumpPx);
 
-          // Refined sage-emerald (Editorial) or crisp mint (Apple) rail line
+          // Vibrant sage-emerald (Editorial) or crisp mint (Apple) rail line
           arcCtx.strokeStyle = IS_EDITORIAL
-            ? (leg.isActive ? "#49b88e" : "rgba(73, 184, 142, 0.74)")
-            : (leg.isActive ? "#6ee7b7" : "rgba(110, 231, 183, 0.68)");
-          arcCtx.lineWidth = leg.isActive ? 4.2 : 2.6;
+            ? (leg.isActive ? "#42c693" : "rgba(64, 198, 146, 0.92)")
+            : (leg.isActive ? "#5eead4" : "rgba(110, 231, 183, 0.90)");
+          arcCtx.lineWidth = leg.isActive ? 4.8 : 3.5;
           strokeVisibleSegments(groundPts, maxJumpPx);
 
-          // Subtle fine railway tie ticks
+          // Crisp fine railway tie ticks
           arcCtx.lineCap = "butt";
-          arcCtx.setLineDash([2.5, 7]);
+          arcCtx.setLineDash([2.5, 6.5]);
           arcCtx.strokeStyle = IS_EDITORIAL
-            ? (leg.isActive ? "#e6f7ef" : "rgba(230, 247, 239, 0.56)")
-            : (leg.isActive ? "#ffffff" : "rgba(255, 255, 255, 0.52)");
-          arcCtx.lineWidth = leg.isActive ? 2.2 : 1.5;
+            ? (leg.isActive ? "#ecfdf5" : "rgba(236, 253, 245, 0.78)")
+            : (leg.isActive ? "#ffffff" : "rgba(255, 255, 255, 0.76)");
+          arcCtx.lineWidth = leg.isActive ? 2.4 : 1.9;
           strokeVisibleSegments(groundPts, maxJumpPx);
           arcCtx.setLineDash([]);
           arcCtx.restore();
         } else {
-          // Flights: refined warm-ivory (Editorial) or crisp white (Apple) elevated arc
+          // Flights: crisp ink-cased cerulean/sky-blue arc so historical paths across the entire year stay clearly legible
           const totalPts = leg.gcPoints.length;
           const maxIdx = Math.max(1, Math.floor(leg.progress * (totalPts - 1)));
           const tipLL = leg.isActive
@@ -877,23 +877,28 @@
           arcCtx.lineCap = "round";
           arcCtx.lineJoin = "round";
 
-          // Whisper-quiet dotted ground shadow trace
+          // Subtle dotted ground shadow trace
           arcCtx.setLineDash([3, 7]);
-          arcCtx.strokeStyle = leg.isActive ? "rgba(248, 244, 236, 0.28)" : "rgba(248, 244, 236, 0.12)";
-          arcCtx.lineWidth = leg.isActive ? 1.5 : 1.0;
+          arcCtx.strokeStyle = leg.isActive ? "rgba(125, 211, 252, 0.40)" : "rgba(125, 211, 252, 0.22)";
+          arcCtx.lineWidth = leg.isActive ? 1.8 : 1.2;
           strokeVisibleSegments(groundPts, maxJumpPx);
           arcCtx.setLineDash([]);
 
-          // Subtle dark shadow under arc for legibility over bright clouds/snow
-          arcCtx.strokeStyle = leg.isActive ? "rgba(8, 10, 14, 0.50)" : "rgba(8, 10, 14, 0.26)";
-          arcCtx.lineWidth = leg.isActive ? 5.6 : 3.2;
+          // Crisp dark ink casing for high contrast over clouds, snow, ocean & desert
+          arcCtx.strokeStyle = leg.isActive ? "rgba(8, 12, 20, 0.74)" : "rgba(8, 12, 20, 0.56)";
+          arcCtx.lineWidth = leg.isActive ? 7.4 : 5.2;
           strokeVisibleSegments(arcPts, maxJumpPx);
 
-          // Crisp ivory / white editorial flight arc
+          // High-visibility editorial sky-blue flight track (retains 88% visibility for full-year history)
           arcCtx.strokeStyle = IS_EDITORIAL
-            ? (leg.isActive ? "#fbf7ef" : "rgba(248, 243, 232, 0.56)")
-            : (leg.isActive ? "#ffffff" : "rgba(255, 255, 255, 0.52)");
-          arcCtx.lineWidth = leg.isActive ? 2.8 : 1.6;
+            ? (leg.isActive ? "#5cc8f5" : "rgba(92, 200, 245, 0.88)")
+            : (leg.isActive ? "#60c8ff" : "rgba(96, 200, 255, 0.88)");
+          arcCtx.lineWidth = leg.isActive ? 4.0 : 2.8;
+          strokeVisibleSegments(arcPts, maxJumpPx);
+
+          // Fine bright inner highlight thread
+          arcCtx.strokeStyle = leg.isActive ? "#eef9ff" : "rgba(232, 248, 255, 0.72)";
+          arcCtx.lineWidth = leg.isActive ? 1.4 : 0.95;
           strokeVisibleSegments(arcPts, maxJumpPx);
           arcCtx.restore();
         }

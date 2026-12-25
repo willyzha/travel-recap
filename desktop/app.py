@@ -105,10 +105,39 @@ def _run_smoke_test(base_url: str) -> int:
     assert (RENDERER_DIR / "vendor" / "maplibre-gl.js").exists(), "Missing bundled maplibre-gl.js"
     assert (RENDERER_DIR / "vendor" / "fonts.css").exists(), "Missing bundled fonts.css"
 
-    # 4. Verify FFmpeg binary is resolvable
+    # 4. Verify FFmpeg binary is resolvable and can actually encode piped JPEG frames to MP4
+    import io
+    from PIL import Image
+    from core.config import Config
+    from core.render_video import _popen_kwargs, build_ffmpeg_command, ffmpeg_supports_encoder
+
     ff = resolve_ffmpeg_binary()
     assert ff and Path(ff).exists(), f"FFmpeg binary missing: {ff}"
-    print(f"[SmokeTest] FFmpeg OK: {ff}", flush=True)
+    nvenc_ok = ffmpeg_supports_encoder(ff, "h264_nvenc")
+    print(f"[SmokeTest] FFmpeg OK: {ff} (nvenc_hardware={nvenc_ok})", flush=True)
+
+    with tempfile.TemporaryDirectory(prefix="recap_ff_smoke_") as ff_tmp:
+        smoke_mp4 = Path(ff_tmp) / "smoke.mp4"
+        smoke_cfg = Config(output_width=320, output_height=320, fps=30, duration_sec=1.0, use_nvenc=nvenc_ok)
+        ff_cmd, chosen_enc = build_ffmpeg_command(ff, smoke_cfg, smoke_mp4, frame_format="jpeg")
+        buf = io.BytesIO()
+        Image.new("RGB", (320, 320), (24, 52, 92)).save(buf, format="JPEG", quality=90)
+        jpeg_bytes = buf.getvalue()
+        proc = subprocess.Popen(ff_cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, **_popen_kwargs())
+        assert proc.stdin is not None
+        try:
+            for _ in range(5):
+                proc.stdin.write(jpeg_bytes)
+        finally:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
+            ff_err = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
+            ff_rc = proc.wait()
+        assert ff_rc == 0, f"FFmpeg pipe encode failed ({ff_rc}): {ff_err}"
+        assert smoke_mp4.exists() and smoke_mp4.stat().st_size > 500, "FFmpeg produced empty MP4"
+        print(f"[SmokeTest] FFmpeg pipe encode OK ({chosen_enc}, {smoke_mp4.stat().st_size} bytes)", flush=True)
 
     # 5. Verify Playwright driver is bundled
     import playwright._impl._driver as pw_driver

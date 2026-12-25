@@ -83,7 +83,16 @@ def resolve_ffmpeg_binary() -> str:
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
+def _popen_kwargs() -> dict:
+    """Prevent flashing console windows on Windows when spawning FFmpeg from a windowed app."""
+    if os.name == "nt":
+        return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
+    return {}
+
+
+@functools.lru_cache(maxsize=8)
 def ffmpeg_supports_encoder(ffmpeg_bin: str, encoder: str) -> bool:
+    """Verify FFmpeg both lists `encoder` and can actually initialize it on this hardware."""
     try:
         res = subprocess.run(
             [ffmpeg_bin, "-hide_banner", "-encoders"],
@@ -91,14 +100,49 @@ def ffmpeg_supports_encoder(ffmpeg_bin: str, encoder: str) -> bool:
             text=True,
             timeout=10,
             check=False,
+            **_popen_kwargs(),
         )
-        return encoder in res.stdout
+        if encoder not in res.stdout:
+            return False
+        # Hardware encoders (e.g. h264_nvenc) are often compiled into static Windows FFmpeg binaries
+        # even on PCs without an NVIDIA GPU or compatible driver. Probe with a real 1-frame encode.
+        if "nvenc" in encoder:
+            probe = subprocess.run(
+                [
+                    ffmpeg_bin,
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=black:s=256x256:d=0.1",
+                    "-frames:v",
+                    "1",
+                    "-c:v",
+                    encoder,
+                    "-preset",
+                    "p5",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-f",
+                    "null",
+                    "-",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=12,
+                check=False,
+                **_popen_kwargs(),
+            )
+            return probe.returncode == 0
+        return True
     except Exception:
         return False
 
 
 def resolve_browser_launch_kwargs(use_gpu: bool = False) -> dict:
-    """Build Playwright Chromium launch arguments with WebGL enabled on headless Linux."""
+    """Build Playwright Chromium launch arguments with WebGL enabled across Linux/Windows/macOS."""
     args = [
         "--enable-webgl",
         "--ignore-gpu-blocklist",
@@ -110,10 +154,15 @@ def resolve_browser_launch_kwargs(use_gpu: bool = False) -> dict:
     ]
 
     if use_gpu:
-        # gl-egl is required in headless NVIDIA containers so Chromium uses the GPU instead of SwiftShader
-        args.extend(["--use-gl=angle", "--use-angle=gl-egl", "--enable-gpu-rasterization"])
+        if sys.platform == "win32":
+            args.extend(["--use-gl=angle", "--use-angle=d3d11", "--enable-gpu-rasterization"])
+        elif sys.platform == "darwin":
+            args.extend(["--use-gl=angle", "--use-angle=metal", "--enable-gpu-rasterization"])
+        else:
+            # gl-egl is required in headless NVIDIA Linux containers so Chromium uses the GPU
+            args.extend(["--use-gl=angle", "--use-angle=gl-egl", "--enable-gpu-rasterization"])
     else:
-        # Software WebGL via SwiftShader works reliably on headless Linux servers & VMs
+        # Software WebGL via SwiftShader works reliably on headless Linux servers, VMs & desktop GPUs
         args.extend(["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
 
     launch_kwargs: dict = {"headless": True, "args": args}
@@ -419,8 +468,9 @@ def _render_frame_chunk(
             else {"format": "jpeg", "quality": 93}
         )
 
-        ff_proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+        ff_proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE, **_popen_kwargs())
         assert ff_proc.stdin is not None
+        pipe_err: Optional[Exception] = None
         try:
             for offset, frame_idx in enumerate(range(start_frame, end_frame)):
                 t_sec = frame_idx / float(fps)
@@ -436,7 +486,11 @@ def _render_frame_chunk(
                     ext = "png" if frame_format == "png" else "jpg"
                     (snapshots_dir / f"frame_{frame_idx:05d}.{ext}").write_bytes(frame_bytes)
 
-                ff_proc.stdin.write(frame_bytes)
+                try:
+                    ff_proc.stdin.write(frame_bytes)
+                except (BrokenPipeError, OSError) as exc:
+                    pipe_err = exc
+                    break
 
                 done_n = offset + 1
                 if done_n % max(1, fps) == 0 or done_n == chunk_count:
@@ -449,13 +503,17 @@ def _render_frame_chunk(
                         flush=True,
                     )
         finally:
-            ff_proc.stdin.close()
+            try:
+                ff_proc.stdin.close()
+            except OSError:
+                pass
             stderr_out = ff_proc.stderr.read().decode("utf-8", errors="replace") if ff_proc.stderr else ""
             ret = ff_proc.wait()
             browser.close()
 
-        if ret != 0:
-            raise RuntimeError(f"[Worker {chunk_idx}] FFmpeg exited with {ret}:\n{stderr_out}")
+        if ret != 0 or pipe_err is not None:
+            detail = stderr_out.strip() or str(pipe_err or "unknown pipe error")
+            raise RuntimeError(f"[Worker {chunk_idx}] FFmpeg exited with {ret}:\n{detail}")
 
     return chunk_idx, chunk_count
 
@@ -470,7 +528,7 @@ def _concat_chunks(
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as tf:
         concat_list = Path(tf.name)
         for p in chunk_files:
-            escaped = str(p).replace("'", "'\\''")
+            escaped = p.resolve().as_posix().replace("'", "'\\''")
             tf.write(f"file '{escaped}'\n")
 
     try:
@@ -520,7 +578,7 @@ def _concat_chunks(
             cmd.extend(["-c:v", "copy"])
 
         cmd.extend(["-movflags", "+faststart", str(output_path)])
-        res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+        res = subprocess.run(cmd, capture_output=True, text=True, check=False, **_popen_kwargs())
         if res.returncode != 0:
             raise RuntimeError(f"FFmpeg concat failed ({res.returncode}):\n{res.stderr}")
     finally:
@@ -764,22 +822,27 @@ def render_video(
                 ffmpeg_cmd,
                 stdin=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                **_popen_kwargs(),
             )
             assert ff_proc.stdin is not None
+            pipe_err: Optional[Exception] = None
 
             try:
                 for frame_idx in range(total_frames):
                     t_sec = frame_idx / float(config.fps)
                     page.evaluate("([t, wait]) => window.setFrameTime(t, wait)", [t_sec, True])
 
-                    shot = cdp.send("Page.captureScreenshot", cdp_params)
-                    frame_bytes = base64.b64decode(shot["data"])
+                    frame_bytes = _capture_frame_bytes(cdp, cdp_params, page, t_sec, frame_format)
 
                     if frame_idx in snapshot_frames and save_snapshots_dir:
                         ext = "png" if frame_format == "png" else "jpg"
                         (save_snapshots_dir / f"frame_{frame_idx:05d}.{ext}").write_bytes(frame_bytes)
 
-                    ff_proc.stdin.write(frame_bytes)
+                    try:
+                        ff_proc.stdin.write(frame_bytes)
+                    except (BrokenPipeError, OSError) as exc:
+                        pipe_err = exc
+                        break
 
                     if (frame_idx + 1) % max(1, config.fps) == 0 or frame_idx == total_frames - 1:
                         if progress_cb:
@@ -794,13 +857,17 @@ def render_video(
                             flush=True,
                         )
             finally:
-                ff_proc.stdin.close()
+                try:
+                    ff_proc.stdin.close()
+                except OSError:
+                    pass
                 stderr_out = ff_proc.stderr.read().decode("utf-8", errors="replace") if ff_proc.stderr else ""
                 ret = ff_proc.wait()
                 browser.close()
 
-            if ret != 0:
-                raise RuntimeError(f"FFmpeg exited with code {ret}:\n{stderr_out}")
+            if ret != 0 or pipe_err is not None:
+                detail = stderr_out.strip() or str(pipe_err or "unknown pipe error")
+                raise RuntimeError(f"FFmpeg exited with code {ret}:\n{detail}")
 
             if console_errors:
                 print(f"[Stage 3] Note: {len(console_errors)} browser console warnings/errors occurred.")

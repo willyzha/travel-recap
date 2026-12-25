@@ -17,7 +17,7 @@ def test_web_capabilities_and_city_search() -> None:
     resp = client.get("/api/capabilities")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["version"] == "0.1.5"
+    assert body["version"] == "0.1.6"
     assert body["default_home_base"]["name"] == "New York City, NY"
 
     cities = client.get("/api/cities?q=Paris").json()["cities"]
@@ -178,3 +178,30 @@ def test_desktop_heartbeat_and_shutdown_lifecycle() -> None:
     # Simulated page reload cancels shutdown via fresh heartbeat
     assert client.post("/api/native/heartbeat").status_code == 200
     assert DESKTOP_LIFECYCLE["shutdown_requested_at"] == 0.0
+
+
+def test_ffmpeg_nvenc_hardware_probe_and_jpeg_pipe_encode(tmp_path: Path) -> None:
+    import io
+    import subprocess
+    from PIL import Image
+    from core.config import Config
+    from core.render_video import build_ffmpeg_command, ffmpeg_supports_encoder, resolve_ffmpeg_binary
+
+    ff = resolve_ffmpeg_binary()
+    nvenc_ok = ffmpeg_supports_encoder(ff, "h264_nvenc")
+    # Build command with auto-probed encoder and verify piping real JPEG frames succeeds cleanly
+    out_mp4 = tmp_path / "pipe_test.mp4"
+    cfg = Config(output_width=320, output_height=320, fps=30, duration_sec=1.0, use_nvenc=nvenc_ok)
+    cmd, _ = build_ffmpeg_command(ff, cfg, out_mp4, frame_format="jpeg")
+    buf = io.BytesIO()
+    Image.new("RGB", (320, 320), (30, 70, 120)).save(buf, format="JPEG", quality=90)
+    frame = buf.getvalue()
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert proc.stdin is not None
+    for _ in range(4):
+        proc.stdin.write(frame)
+    proc.stdin.close()
+    err = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
+    rc = proc.wait()
+    assert rc == 0, f"FFmpeg pipe encode failed: {err}"
+    assert out_mp4.exists() and out_mp4.stat().st_size > 500

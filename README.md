@@ -8,6 +8,13 @@
   Turn a year of travel photos into a smooth 3D globe video — right on your own computer or home server, with no subscriptions and no cloud uploads.
 </p>
 
+<p align="center">
+  <a href="https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-windows-x86_64-setup.exe"><strong>Download for Windows</strong></a> ·
+  <a href="https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-macos-arm64.dmg"><strong>Download for macOS</strong></a> ·
+  <a href="https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-linux-x86_64.tar.gz"><strong>Download for Linux</strong></a> ·
+  <a href="https://github.com/willyzha/travel-recap/releases/latest">All Releases</a>
+</p>
+
 ![Travel Recap Themes Preview — Documentary Editorial and Ultra-Minimal Apple in Map-Only and Photo Modes](docs/preview.jpg)
 
 ## What It Does
@@ -17,7 +24,7 @@
 - **Distinct flights, roadtrips, and trains** — Draws curved arcs for flights, follows real highways for roadtrips, and tracks high-speed rail corridors across the globe.
 - **Two visual styles** — Choose between **Documentary Editorial** (serif headlines, warm film grain, print-style photo frames) and **Ultra-Minimal Apple** (clean geometric sans, borderless photos).
 - **Photos or map-only** — Showcase a highlight photo at each destination, or turn photos off to render a clean globe-and-locations video.
-- **Edit before you render** — Rename stops (e.g., turning a nearby town into a National Park), switch any leg between flight, roadtrip, or train, hide individual photos, and toggle between **km** and **miles**.
+- **Edit before you render** — Fine-tune trip sensitivity in Advanced Options, insert, remove, reorder, or rename stops, switch any leg between flight, roadtrip, or train, swap or upload custom highlight photos, and toggle between **km** and **miles**.
 - **Private by default** — Everything runs locally and saves an MP4 straight to your computer (or downloads in your browser). Nothing is uploaded unless you explicitly choose to save a copy back to Immich.
 
 ---
@@ -25,12 +32,15 @@
 ## Get Started
 
 ### Desktop App (macOS, Windows, Linux)
-Download the latest installer from the [**Releases**](https://github.com/willyzha/travel-recap/releases/latest) page:
-- **macOS (Apple Silicon):** `TravelRecap-macos-arm64.dmg` — drag to Applications *(first launch: Right-Click → Open)*
-- **Windows:** `TravelRecap-windows-x86_64-setup.exe` *(or portable `.zip`)*
-- **Linux:** `TravelRecap-linux-x86_64.tar.gz`
+Direct downloads for the [**latest release**](https://github.com/willyzha/travel-recap/releases/latest):
 
-Open the app, pick your photo folder and output folder, review your stops, and export your MP4.
+| Platform | Download | Notes |
+|---|---|---|
+| **Windows (x64)** | [TravelRecap-windows-x86_64-setup.exe](https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-windows-x86_64-setup.exe) | Installer — or [portable `.zip`](https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-windows-x86_64.zip) |
+| **macOS (Apple Silicon)** | [TravelRecap-macos-arm64.dmg](https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-macos-arm64.dmg) | Drag to Applications *(first launch: Right-Click → Open)* |
+| **Linux (x64)** | [TravelRecap-linux-x86_64.tar.gz](https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-linux-x86_64.tar.gz) | Extract and run `./TravelRecap` |
+
+Open the app, pick your photo folder (or sign in to Immich), review and refine your stops, and export your MP4.
 
 ### Self-Hosted Web App (Docker)
 Run a browser interface for yourself or your family:

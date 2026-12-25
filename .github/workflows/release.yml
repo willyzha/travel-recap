@@ -34,6 +34,25 @@ jobs:
       - name: Build desktop bundle
         run: python desktop/build_desktop.py
 
+      - name: Smoke test frozen Windows EXE
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath ".\dist\TravelRecap\TravelRecap.exe" -ArgumentList "--smoke-test" -Wait -PassThru -NoNewWindow
+          $logPath = Join-Path $env:USERPROFILE ".cache\travel-recap\desktop.log"
+          if (Test-Path $logPath) { Get-Content $logPath }
+          if ($p.ExitCode -ne 0) { throw "Windows frozen binary smoke test failed with exit code $($p.ExitCode)" }
+
+      - name: Smoke test frozen macOS APP
+        if: matrix.platform == 'macos'
+        run: |
+          ./dist/TravelRecap.app/Contents/MacOS/TravelRecap --smoke-test
+
+      - name: Smoke test frozen Linux binary
+        if: matrix.platform == 'linux'
+        run: |
+          ./dist/TravelRecap/TravelRecap --smoke-test
+
       - name: Package macOS DMG installer
         if: matrix.platform == 'macos'
         run: |

@@ -285,22 +285,28 @@ document.getElementById("year").oninput = (e) => {
   }
 };
 
-// Native pywebview folder pickers when running as Desktop app
+// Native OS folder pickers when running as Desktop app
 document.getElementById("btn-pick-input").onclick = async () => {
-  if (window.pywebview && window.pywebview.api) {
-    const dir = await window.pywebview.api.pick_input_folder();
-    if (dir) document.getElementById("local-folder").value = dir;
+  const res = await fetch("/api/native/pick-folder?title=Choose+Photo+Folder", { method: "POST" });
+  if (res.ok) {
+    const data = await res.json();
+    if (data.path) document.getElementById("local-folder").value = data.path;
   }
 };
 document.getElementById("btn-pick-output").onclick = async () => {
-  if (window.pywebview && window.pywebview.api) {
-    const dir = await window.pywebview.api.pick_output_folder();
-    if (dir) document.getElementById("output-dir").value = dir;
+  const res = await fetch("/api/native/pick-folder?title=Choose+Output+Folder", { method: "POST" });
+  if (res.ok) {
+    const data = await res.json();
+    if (data.path) document.getElementById("output-dir").value = data.path;
   }
 };
 document.getElementById("btn-open-folder").onclick = async () => {
-  if (window.pywebview && window.pywebview.api && state.exportedPath) {
-    await window.pywebview.api.open_output_folder(state.exportedPath);
+  if (state.exportedPath) {
+    await fetch("/api/native/open-folder", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: state.exportedPath }),
+    });
   }
 };
 

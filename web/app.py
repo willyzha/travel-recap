@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import platform
 import shutil
+import subprocess
 import time
 import uuid
 from pathlib import Path
@@ -471,3 +473,70 @@ def upload_job_to_immich(job_id: str) -> Dict[str, Any]:
         return {"ok": True, "asset_id": res.get("id"), "status": res.get("status", "created")}
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+# ---------- Native Desktop OS Folder Dialogs (DESKTOP_MODE=1 only) ----------
+class NativeOpenRequest(BaseModel):
+    path: str
+
+
+def _pick_folder_native(title: str = "Select Folder") -> Optional[str]:
+    system = platform.system()
+    if system == "Darwin":
+        try:
+            script = f'POSIX path of (choose folder with prompt "{title}")'
+            res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, check=False)
+            out = res.stdout.strip()
+            return out if (res.returncode == 0 and out) else None
+        except Exception:
+            return None
+
+    # Windows & Linux: use built-in tkinter native OS folder picker (zero .NET/pythonnet dependencies)
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            root.attributes("-topmost", True)
+        except Exception:
+            pass
+        chosen = filedialog.askdirectory(title=title)
+        root.destroy()
+        return str(chosen) if chosen else None
+    except Exception:
+        pass
+
+    if system == "Linux" and shutil.which("zenity"):
+        res = subprocess.run(["zenity", "--file-selection", "--directory", f"--title={title}"], capture_output=True, text=True, check=False)
+        out = res.stdout.strip()
+        return out if (res.returncode == 0 and out) else None
+
+    return None
+
+
+@app.post("/api/native/pick-folder")
+def native_pick_folder(title: str = Query("Select Folder")) -> Dict[str, Any]:
+    if not _is_desktop_mode():
+        raise HTTPException(status_code=403, detail="Native folder dialogs are only available in Desktop mode.")
+    chosen = _pick_folder_native(title=title)
+    return {"path": chosen}
+
+
+@app.post("/api/native/open-folder")
+def native_open_folder(req: NativeOpenRequest) -> Dict[str, Any]:
+    if not _is_desktop_mode():
+        raise HTTPException(status_code=403, detail="Native file reveal is only available in Desktop mode.")
+    target = Path(req.path).expanduser().resolve()
+    if not target.exists():
+        raise HTTPException(status_code=404, detail="Path does not exist.")
+    folder = target.parent if target.is_file() else target
+    system = platform.system()
+    if system == "Darwin":
+        subprocess.Popen(["open", "-R", str(target)] if target.is_file() else ["open", str(folder)])
+    elif system == "Windows":
+        subprocess.Popen(["explorer", f"/select,{target}"] if target.is_file() else ["explorer", str(folder)])
+    else:
+        subprocess.Popen(["xdg-open", str(folder)])
+    return {"ok": True}

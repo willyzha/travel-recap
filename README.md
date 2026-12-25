@@ -37,7 +37,7 @@ Direct downloads for the [**latest release**](https://github.com/willyzha/travel
 | Platform | Download | Notes |
 |---|---|---|
 | **Windows (x64)** | [TravelRecap-windows-x86_64-setup.exe](https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-windows-x86_64-setup.exe) | Installer — or [portable `.zip`](https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-windows-x86_64.zip) |
-| **macOS (Apple Silicon)** | [TravelRecap-macos-arm64.dmg](https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-macos-arm64.dmg) | Drag to Applications *(first launch: Right-Click → Open)* |
+| **macOS (Apple Silicon)** | [TravelRecap-macos-arm64.dmg](https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-macos-arm64.dmg) | Drag to Applications *(first launch on macOS 15+: System Settings → Privacy & Security → **Open Anyway**, or run `xattr -cr /Applications/TravelRecap.app`)* |
 | **Linux (x64)** | [TravelRecap-linux-x86_64.tar.gz](https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-linux-x86_64.tar.gz) | Extract and run `./TravelRecap` |
 
 Open the app, pick your photo folder (or sign in to Immich), review and refine your stops, and export your MP4.

@@ -189,11 +189,11 @@ class ImmichClient:
         payload = resp.json()
         return list((payload.get("assets") or {}).get("items") or [])
 
-    def download_thumbnail(self, asset_id: str, dest_path: Path) -> Path:
+    def download_thumbnail(self, asset_id: str, dest_path: Path, size: str = "preview") -> Path:
         url = f"{self.base_url}/api/assets/{asset_id}/thumbnail"
         resp = self.session.get(
             url,
-            params={"size": "preview"},
+            params={"size": size},
             headers={"Accept": "image/*"},
             timeout=self.timeout,
         )
@@ -388,7 +388,10 @@ class ImmichProvider:
         return points
 
     def export_thumbnail(self, asset_id: str, dest_path: Path, max_dim: int = 1280) -> Path:
-        return self.client.download_thumbnail(asset_id, dest_path)
+        # Use lightweight ~250px `thumbnail` for candidate picker grids (10x less bandwidth),
+        # and full crisp `preview` for final hero photos rendered in the video.
+        immich_size = "thumbnail" if max_dim <= 640 else "preview"
+        return self.client.download_thumbnail(asset_id, dest_path, size=immich_size)
 
     def smart_search_ranks(
         self,

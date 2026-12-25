@@ -245,3 +245,30 @@ def test_cancel_render_endpoint_and_cancelled_state(tmp_path: Path) -> None:
         assert st["error"] is None
     finally:
         job_manager.jobs_root = old_root
+
+
+def test_async_scan_start_and_itinerary_fetch(tmp_path: Path) -> None:
+    import time
+
+    old_root = job_manager.jobs_root
+    job_manager.jobs_root = tmp_path / "jobs"
+    job_manager.jobs_root.mkdir(parents=True, exist_ok=True)
+    try:
+        client = TestClient(app)
+        start = client.post(
+            "/api/scan/start",
+            json={"source": "demo", "year": 2026, "show_photos": True, "units": "km"},
+        )
+        assert start.status_code == 200, start.text
+        jid = start.json()["job_id"]
+        for _ in range(150):
+            st = client.get(f"/api/jobs/{jid}").json()
+            if st["status"] in {"ready", "error"}:
+                break
+            time.sleep(0.05)
+        assert st["status"] == "ready", st
+        itin = client.get(f"/api/jobs/{jid}/itinerary")
+        assert itin.status_code == 200
+        assert len(itin.json()["trip_data"]["stops"]) >= 4
+    finally:
+        job_manager.jobs_root = old_root

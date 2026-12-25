@@ -104,6 +104,39 @@
     .status-line.ok { color: var(--accent-green); }
     .status-line.err { color: var(--danger); }
 
+    /* Password reveal wrapper */
+    .pw-wrap { position: relative; display: flex; align-items: center; }
+    .pw-wrap input { padding-right: 60px; }
+    .pw-toggle {
+      position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+      background: transparent; color: var(--muted); border: 1px solid transparent;
+      border-radius: 6px; padding: 4px 8px; font-family: var(--sans); font-size: 11px;
+      font-weight: 600; letter-spacing: 0.04em; cursor: pointer;
+    }
+    .pw-toggle:hover { color: var(--text); background: rgba(251, 247, 239, 0.08); }
+
+    /* Per-field advanced reset button */
+    .label-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px; }
+    .label-row label { margin-bottom: 0; }
+    .field-reset {
+      background: none; border: none; color: var(--accent); font-size: 11px; font-weight: 600;
+      cursor: pointer; padding: 1px 5px; border-radius: 4px; opacity: 0; pointer-events: none;
+      transition: opacity 0.15s ease, background 0.15s ease;
+    }
+    .field-reset.dirty { opacity: 0.9; pointer-events: auto; }
+    .field-reset:hover { opacity: 1; background: rgba(232, 132, 76, 0.15); }
+    .adv-toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; gap: 10px; flex-wrap: wrap; }
+
+    /* Scan progress & spinner */
+    .scan-progress-wrap { margin-top: 14px; }
+    .spinner-row { display: flex; align-items: center; gap: 10px; }
+    .spinner {
+      width: 16px; height: 16px; border: 2px solid rgba(251, 247, 239, 0.2);
+      border-top-color: var(--accent); border-radius: 50%; flex-shrink: 0;
+      animation: spin 0.75s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
     /* Advanced Options Disclosure */
     details.advanced-box {
       margin-top: 18px;
@@ -244,11 +277,17 @@
           </div>
           <div>
             <label>Password (or paste API Key below)</label>
-            <input id="immich-password" type="password" placeholder="••••••••" />
+            <div class="pw-wrap">
+              <input id="immich-password" type="password" placeholder="••••••••" />
+              <button class="pw-toggle" type="button" data-toggle-pw="immich-password" aria-label="Show password">Show</button>
+            </div>
           </div>
         </div>
         <div class="row" style="margin-top: 12px;">
-          <input id="immich-apikey" placeholder="Optional: Immich API Key (if using SSO/OAuth)" />
+          <div class="pw-wrap" style="flex: 1;">
+            <input id="immich-apikey" type="password" placeholder="Optional: Immich API Key (if using SSO/OAuth)" />
+            <button class="pw-toggle" type="button" data-toggle-pw="immich-apikey" aria-label="Show API key">Show</button>
+          </div>
           <button class="btn btn-ghost" id="btn-immich-login" type="button">Connect</button>
         </div>
         <div class="status-line" id="immich-status">Not connected. Credentials stay in memory only.</div>
@@ -311,9 +350,16 @@
       <details class="advanced-box" id="advanced-options">
         <summary>Advanced Options — Trip Sensitivity, Secondary Hubs & Photo Filter</summary>
         <div class="advanced-body">
+          <div class="adv-toolbar">
+            <span class="hint" style="margin-top: 0;">Changed settings show a ↺ Reset button so you can restore any value individually.</span>
+            <button class="btn btn-ghost btn-sm" id="btn-reset-all-adv" type="button">↺ Reset All Defaults</button>
+          </div>
           <div class="grid-3">
             <div>
-              <label>Trip Detail Preset</label>
+              <div class="label-row">
+                <label>Trip Detail Preset</label>
+                <button class="field-reset" type="button" data-reset-for="detail-preset" title="Reset to default">↺ Reset</button>
+              </div>
               <select id="detail-preset">
                 <option value="major" selected>Major Trips (Recommended)</option>
                 <option value="balanced">Balanced (Weekend Trips)</option>
@@ -323,32 +369,50 @@
               <div class="hint">Controls how suburbs & short drives are grouped.</div>
             </div>
             <div>
-              <label>Home Base Radius (km)</label>
+              <div class="label-row">
+                <label>Home Base Radius (km)</label>
+                <button class="field-reset" type="button" data-reset-for="home-radius-km" title="Reset to 55 km">↺ Reset</button>
+              </div>
               <input id="home-radius-km" type="number" value="55" min="5" max="200" step="5" />
               <div class="hint">Absorbs local suburbs & nearby errands.</div>
             </div>
             <div>
-              <label>City Merge Radius (km)</label>
+              <div class="label-row">
+                <label>City Merge Radius (km)</label>
+                <button class="field-reset" type="button" data-reset-for="cluster-dist-km" title="Reset to 75 km">↺ Reset</button>
+              </div>
               <input id="cluster-dist-km" type="number" value="75" min="5" max="300" step="5" />
               <div class="hint">Merges nearby suburbs / same-island stops.</div>
             </div>
             <div>
-              <label>Min Photos per Stop</label>
+              <div class="label-row">
+                <label>Min Photos per Stop</label>
+                <button class="field-reset" type="button" data-reset-for="min-photos" title="Reset to 8">↺ Reset</button>
+              </div>
               <input id="min-photos" type="number" value="8" min="1" max="100" step="1" />
               <div class="hint">Drops brief layovers & gas stops.</div>
             </div>
             <div>
-              <label>Min Trip Distance from Home (km)</label>
+              <div class="label-row">
+                <label>Min Trip Distance from Home (km)</label>
+                <button class="field-reset" type="button" data-reset-for="min-trip-km" title="Reset to 200 km">↺ Reset</button>
+              </div>
               <input id="min-trip-km" type="number" value="200" min="0" max="2000" step="25" />
               <div class="hint">Set 0 to include all local trips.</div>
             </div>
             <div>
-              <label>Flight Distance Threshold (km)</label>
+              <div class="label-row">
+                <label>Flight Distance Threshold (km)</label>
+                <button class="field-reset" type="button" data-reset-for="flight-thresh-km" title="Reset to 500 km">↺ Reset</button>
+              </div>
               <input id="flight-thresh-km" type="number" value="500" min="100" max="3000" step="50" />
               <div class="hint">Legs longer than this default to Flight.</div>
             </div>
             <div>
-              <label>Photo Subject Filter</label>
+              <div class="label-row">
+                <label>Photo Subject Filter</label>
+                <button class="field-reset" type="button" data-reset-for="people-mode" title="Reset to Any Photo">↺ Reset</button>
+              </div>
               <select id="people-mode">
                 <option value="any" selected>Any Photo (Default)</option>
                 <option value="no_people">Scenic Only (No People)</option>
@@ -356,11 +420,17 @@
               </select>
             </div>
             <div id="person-name-wrap" class="hidden">
-              <label>Person Name (Immich Face)</label>
+              <div class="label-row">
+                <label>Person Name (Immich Face)</label>
+                <button class="field-reset" type="button" data-reset-for="person-name" title="Clear">↺ Reset</button>
+              </div>
               <input id="person-name" placeholder="e.g. Willy" />
             </div>
             <div>
-              <label>Frame Rate (FPS)</label>
+              <div class="label-row">
+                <label>Frame Rate (FPS)</label>
+                <button class="field-reset" type="button" data-reset-for="fps" title="Reset to 60 fps">↺ Reset</button>
+              </div>
               <select id="fps">
                 <option value="60" selected>60 fps (Ultra Smooth)</option>
                 <option value="30">30 fps (Faster Render)</option>
@@ -370,18 +440,21 @@
 
           <div class="grid-2" style="margin-top: 14px;">
             <div class="city-suggestions">
-              <label>Secondary Home Base / Frequent Hub (optional)</label>
+              <div class="label-row">
+                <label>Secondary Home Base / Frequent Hub (optional)</label>
+                <button class="field-reset" type="button" data-reset-for="secondary-bases" title="Clear secondary hubs">↺ Reset</button>
+              </div>
               <input id="secondary-city" placeholder="e.g. Salt Lake City, UT (press to add)" autocomplete="off" />
               <div class="city-list hidden" id="secondary-city-list"></div>
               <div class="chip-list" id="secondary-chips"></div>
               <div class="hint">Collapses suburbs around a second frequent city & skips return-leg photos there.</div>
             </div>
             <div class="checks-wrap" style="align-content: center;">
-              <label class="check-row"><input type="checkbox" id="start-from-home" checked /> Start timeline from home base</label>
-              <label class="check-row"><input type="checkbox" id="skip-home-photos" checked /> Skip photos at home base</label>
-              <label class="check-row"><input type="checkbox" id="include-partners" /> Include partner photos (Immich)</label>
-              <label class="check-row"><input type="checkbox" id="use-gpu-webgl" checked /> GPU-accelerated 3D globe (WebGL)</label>
-              <label class="check-row hidden" id="nvenc-wrap"><input type="checkbox" id="use-nvenc" /> <span id="nvenc-label">Hardware video encoding</span></label>
+              <div class="row"><label class="check-row"><input type="checkbox" id="start-from-home" checked /> Start timeline from home base</label><button class="field-reset" type="button" data-reset-for="start-from-home" title="Reset to checked">↺</button></div>
+              <div class="row"><label class="check-row"><input type="checkbox" id="skip-home-photos" checked /> Skip photos at home base</label><button class="field-reset" type="button" data-reset-for="skip-home-photos" title="Reset to checked">↺</button></div>
+              <div class="row"><label class="check-row"><input type="checkbox" id="include-partners" /> Include partner photos (Immich)</label><button class="field-reset" type="button" data-reset-for="include-partners" title="Reset to unchecked">↺</button></div>
+              <div class="row"><label class="check-row"><input type="checkbox" id="use-gpu-webgl" checked /> GPU-accelerated 3D globe (WebGL)</label><button class="field-reset" type="button" data-reset-for="use-gpu-webgl" title="Reset to default">↺</button></div>
+              <div class="row hidden" id="nvenc-wrap"><label class="check-row"><input type="checkbox" id="use-nvenc" /> <span id="nvenc-label">Hardware video encoding</span></label><button class="field-reset" type="button" data-reset-for="use-nvenc" title="Reset to default">↺</button></div>
             </div>
           </div>
         </div>
@@ -397,6 +470,13 @@
 
       <div class="actions">
         <button class="btn" id="btn-scan" type="button">Scan Trips →</button>
+      </div>
+      <div class="scan-progress-wrap hidden" id="scan-progress-wrap">
+        <div class="spinner-row">
+          <span class="spinner" id="scan-spinner"></span>
+          <span class="status-line" id="scan-progress-msg" style="margin-top: 0;">Scanning photos…</span>
+        </div>
+        <div class="progress-bar" style="margin: 8px 0 0;"><div class="progress-fill" id="scan-progress-fill"></div></div>
       </div>
       <div class="status-line" id="scan-status"></div>
     </section>
@@ -545,6 +625,7 @@ const state = {
   secondaryBases: [],
   desktopMode: false,
   nvencAvailable: false,
+  gpuWebglDefault: true,
   exportedPath: null,
   insertAfterIndex: -1,
   photoModalStopIdx: -1,
@@ -598,7 +679,8 @@ async function init() {
     document.getElementById("immich-url").value = caps.default_immich_url;
   }
   if (caps.gpu_webgl_default !== undefined) {
-    document.getElementById("use-gpu-webgl").checked = Boolean(caps.gpu_webgl_default);
+    state.gpuWebglDefault = Boolean(caps.gpu_webgl_default);
+    document.getElementById("use-gpu-webgl").checked = state.gpuWebglDefault;
   }
   if (state.nvencAvailable) {
     document.getElementById("nvenc-wrap").classList.remove("hidden");
@@ -607,6 +689,7 @@ async function init() {
       document.getElementById("nvenc-label").textContent = `Hardware video encoding (${caps.hardware_encoder})`;
     }
   }
+  refreshAdvancedResetButtons();
   if (state.desktopMode) {
     document.getElementById("btn-pick-input").classList.remove("hidden");
     document.getElementById("output-dir-row").classList.remove("hidden");
@@ -639,23 +722,131 @@ document.getElementById("year").oninput = (e) => {
   }
 };
 
-// Advanced presets & controls
-document.getElementById("detail-preset").onchange = (e) => {
-  const p = PRESETS[e.target.value];
+// Show / Hide password & API key toggles
+document.querySelectorAll("[data-toggle-pw]").forEach((btn) => {
+  btn.onclick = () => {
+    const inp = document.getElementById(btn.dataset.togglePw);
+    if (!inp) return;
+    const reveal = inp.type === "password";
+    inp.type = reveal ? "text" : "password";
+    btn.textContent = reveal ? "Hide" : "Show";
+  };
+});
+
+// Advanced Options defaults & per-field reset helpers
+function getAdvDefault(id) {
+  switch (id) {
+    case "detail-preset": return "major";
+    case "home-radius-km": return "55";
+    case "cluster-dist-km": return "75";
+    case "min-photos": return "8";
+    case "min-trip-km": return "200";
+    case "flight-thresh-km": return "500";
+    case "people-mode": return "any";
+    case "person-name": return "";
+    case "fps": return "60";
+    case "start-from-home": return true;
+    case "skip-home-photos": return true;
+    case "include-partners": return false;
+    case "use-gpu-webgl": return state.gpuWebglDefault;
+    case "use-nvenc": return state.nvencAvailable;
+    default: return "";
+  }
+}
+
+function syncPresetFromNumbers() {
+  const hr = parseFloat(document.getElementById("home-radius-km").value);
+  const cd = parseFloat(document.getElementById("cluster-dist-km").value);
+  const mp = parseInt(document.getElementById("min-photos").value, 10);
+  const mt = parseFloat(document.getElementById("min-trip-km").value);
+  const ft = parseFloat(document.getElementById("flight-thresh-km").value);
+  let matched = "custom";
+  for (const [k, p] of Object.entries(PRESETS)) {
+    if (hr === p.homeRadius && cd === p.clusterDist && mp === p.minPhotos && mt === p.minTrip && ft === p.flightThresh) {
+      matched = k;
+      break;
+    }
+  }
+  document.getElementById("detail-preset").value = matched;
+}
+
+function refreshAdvancedResetButtons() {
+  document.querySelectorAll(".field-reset[data-reset-for]").forEach((btn) => {
+    const id = btn.dataset.resetFor;
+    let isDirty = false;
+    if (id === "secondary-bases") {
+      isDirty = state.secondaryBases.length > 0;
+    } else {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const def = getAdvDefault(id);
+      isDirty = el.type === "checkbox" ? (el.checked !== Boolean(def)) : (String(el.value) !== String(def));
+    }
+    btn.classList.toggle("dirty", isDirty);
+  });
+}
+
+function resetSingleAdvanced(id) {
+  if (id === "secondary-bases") {
+    state.secondaryBases = [];
+    renderSecondaryChips();
+    document.getElementById("secondary-city").value = "";
+  } else if (id === "detail-preset") {
+    document.getElementById("detail-preset").value = "major";
+    applyPreset("major");
+  } else {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const def = getAdvDefault(id);
+    if (el.type === "checkbox") el.checked = Boolean(def);
+    else el.value = String(def);
+    if (id === "people-mode") {
+      document.getElementById("person-name-wrap").classList.toggle("hidden", el.value !== "me");
+    }
+    if (["home-radius-km", "cluster-dist-km", "min-photos", "min-trip-km", "flight-thresh-km"].includes(id)) {
+      syncPresetFromNumbers();
+    }
+  }
+  refreshAdvancedResetButtons();
+}
+
+function applyPreset(name) {
+  const p = PRESETS[name];
   if (!p) return;
   document.getElementById("home-radius-km").value = p.homeRadius;
   document.getElementById("cluster-dist-km").value = p.clusterDist;
   document.getElementById("min-photos").value = p.minPhotos;
   document.getElementById("min-trip-km").value = p.minTrip;
   document.getElementById("flight-thresh-km").value = p.flightThresh;
-};
+  refreshAdvancedResetButtons();
+}
+
+document.getElementById("detail-preset").onchange = (e) => applyPreset(e.target.value);
 ["home-radius-km", "cluster-dist-km", "min-photos", "min-trip-km", "flight-thresh-km"].forEach((id) => {
   document.getElementById(id).addEventListener("input", () => {
-    document.getElementById("detail-preset").value = "custom";
+    syncPresetFromNumbers();
+    refreshAdvancedResetButtons();
   });
 });
 document.getElementById("people-mode").onchange = (e) => {
   document.getElementById("person-name-wrap").classList.toggle("hidden", e.target.value !== "me");
+  refreshAdvancedResetButtons();
+};
+["person-name", "fps", "start-from-home", "skip-home-photos", "include-partners", "use-gpu-webgl", "use-nvenc"].forEach((id) => {
+  const el = document.getElementById(id);
+  if (el) {
+    el.addEventListener("input", refreshAdvancedResetButtons);
+    el.addEventListener("change", refreshAdvancedResetButtons);
+  }
+});
+document.querySelectorAll(".field-reset[data-reset-for]").forEach((btn) => {
+  btn.onclick = () => resetSingleAdvanced(btn.dataset.resetFor);
+});
+document.getElementById("btn-reset-all-adv").onclick = () => {
+  [
+    "detail-preset", "people-mode", "person-name", "fps", "secondary-bases",
+    "start-from-home", "skip-home-photos", "include-partners", "use-gpu-webgl", "use-nvenc",
+  ].forEach(resetSingleAdvanced);
 };
 
 // Primary & Secondary Home Base autocomplete
@@ -679,9 +870,11 @@ function renderSecondaryChips() {
     chip.querySelector("button").onclick = () => {
       state.secondaryBases.splice(i, 1);
       renderSecondaryChips();
+      refreshAdvancedResetButtons();
     };
     wrap.appendChild(chip);
   });
+  refreshAdvancedResetButtons();
 }
 
 wireCityAutocomplete(
@@ -758,13 +951,21 @@ document.getElementById("btn-immich-login").onclick = async () => {
   statusEl.textContent = `Connected as ${data.user_name}` + (data.scoped_key ? " (least-privilege temporary key)" : "");
 };
 
-// Step 1 -> Scan Trips
+// Step 1 -> Scan Trips (Async with live spinner & SSE progress bar)
 document.getElementById("btn-scan").onclick = async () => {
   const btn = document.getElementById("btn-scan");
   const statusEl = document.getElementById("scan-status");
+  const progWrap = document.getElementById("scan-progress-wrap");
+  const progMsg = document.getElementById("scan-progress-msg");
+  const progFill = document.getElementById("scan-progress-fill");
+
   btn.disabled = true;
   statusEl.className = "status-line";
-  statusEl.textContent = "Scanning photos & clustering trips…";
+  statusEl.textContent = "";
+  progWrap.classList.remove("hidden");
+  progMsg.textContent = "Starting photo scan…";
+  progFill.style.width = "5%";
+
   try {
     const body = {
       source: state.source,
@@ -793,21 +994,49 @@ document.getElementById("btn-scan").onclick = async () => {
       min_trip_distance_km: parseFloat(document.getElementById("min-trip-km").value) || 0,
       flight_threshold_km: parseFloat(document.getElementById("flight-thresh-km").value) || 500,
     };
-    const res = await fetch("/api/scan", {
+    const startRes = await fetch("/api/scan/start", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Scan failed");
-    state.jobId = data.job_id;
-    state.tripData = data.trip_data;
+    const startData = await startRes.json();
+    if (!startRes.ok) throw new Error(startData.detail || "Scan failed");
+
+    const jobId = startData.job_id;
+    await new Promise((resolve, reject) => {
+      const ev = new EventSource(`/api/jobs/${jobId}/events?mode=scan`);
+      ev.onmessage = (e) => {
+        const j = JSON.parse(e.data);
+        progMsg.textContent = j.message || "Scanning…";
+        progFill.style.width = `${Math.max(6, Math.round((j.progress || 0) * 100))}%`;
+        if (j.status === "ready") {
+          ev.close();
+          resolve();
+        } else if (j.status === "error") {
+          ev.close();
+          reject(new Error(j.error || j.message || "Scan failed"));
+        }
+      };
+      ev.onerror = () => {
+        ev.close();
+        reject(new Error("Lost connection while scanning trips."));
+      };
+    });
+
+    const itinRes = await fetch(`/api/jobs/${jobId}/itinerary`);
+    const itinData = await itinRes.json();
+    if (!itinRes.ok) throw new Error(itinData.detail || "Failed to load scanned itinerary");
+
+    state.jobId = jobId;
+    state.tripData = itinData.trip_data;
     renderStopsTable(state.tripData);
     document.getElementById("step-2").classList.remove("hidden");
+    progWrap.classList.add("hidden");
     const hb = state.tripData.detected_home_base ? ` · Home base: ${state.tripData.detected_home_base}` : "";
     statusEl.className = "status-line ok";
     statusEl.textContent = `Found ${(state.tripData.stops || []).length} stops${hb}.`;
   } catch (err) {
+    progWrap.classList.add("hidden");
     statusEl.className = "status-line err";
     statusEl.textContent = err.message;
   } finally {

@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -287,8 +288,7 @@ def logout_immich(session_id: str = Query(...)) -> Dict[str, Any]:
     return {"ok": True}
 
 
-@app.post("/api/scan")
-def scan_photos(req: ScanRequest) -> Dict[str, Any]:
+def _prepare_scan_job(req: ScanRequest) -> JobState:
     job = job_manager.create_job(session_id=req.session_id)
     job_manager.update(job.job_id, status="scanning", stage="scan", message="Starting scan...", progress=0.05)
 
@@ -364,45 +364,80 @@ def scan_photos(req: ScanRequest) -> Dict[str, Any]:
         work_dir=job.work_dir,
     )
     job.config = cfg
+    return job
 
-    try:
-        def _cb(msg: str, frac: float) -> None:
-            job_manager.update(job.job_id, status="scanning", stage="scan", message=msg, progress=frac)
 
-        ctx: Dict[str, Any] = {}
-        trip_data = run_stage1(cfg, dry_run=False, progress_cb=_cb, out_context=ctx)
-        job.provider = ctx.get("provider")
-        job.all_points = ctx.get("points") or []
-        job.stop_candidates = {}
-        for raw_s in (ctx.get("raw_stops") or []):
-            uid = str(raw_s.get("uid") or "")
-            if not uid:
-                continue
-            ordered: List[str] = []
-            for aid in [raw_s.get("hero_photo_id"), *(raw_s.get("hero_candidates") or [])]:
-                if aid and str(aid) not in ordered:
-                    ordered.append(str(aid))
-            for sc in (raw_s.get("shortlist_candidates") or []):
-                aid = str(sc.get("id") or "")
-                if aid and aid not in ordered:
+def _execute_scan_job(job: JobState) -> Dict[str, Any]:
+    assert job.config is not None
+
+    def _cb(msg: str, frac: float) -> None:
+        job_manager.update(job.job_id, status="scanning", stage="scan", message=msg, progress=frac)
+
+    ctx: Dict[str, Any] = {}
+    trip_data = run_stage1(job.config, dry_run=False, progress_cb=_cb, out_context=ctx)
+    job.provider = ctx.get("provider")
+    job.all_points = ctx.get("points") or []
+    job.stop_candidates = {}
+    for raw_s in (ctx.get("raw_stops") or []):
+        uid = str(raw_s.get("uid") or "")
+        if not uid:
+            continue
+        ordered: List[str] = []
+        for aid in [raw_s.get("hero_photo_id"), *(raw_s.get("hero_candidates") or [])]:
+            if aid and str(aid) not in ordered:
+                ordered.append(str(aid))
+        for sc in (raw_s.get("shortlist_candidates") or []):
+            aid = str(sc.get("id") or "")
+            if aid and aid not in ordered:
+                ordered.append(aid)
+        cluster_ids = [str(a) for a in (raw_s.get("cluster_asset_ids") or []) if a]
+        if cluster_ids and len(ordered) < 24:
+            step = max(1, len(cluster_ids) // 24)
+            for aid in cluster_ids[::step]:
+                if aid not in ordered:
                     ordered.append(aid)
-            cluster_ids = [str(a) for a in (raw_s.get("cluster_asset_ids") or []) if a]
-            if cluster_ids and len(ordered) < 24:
-                step = max(1, len(cluster_ids) // 24)
-                for aid in cluster_ids[::step]:
-                    if aid not in ordered:
-                        ordered.append(aid)
-                    if len(ordered) >= 24:
-                        break
-            job.stop_candidates[uid] = ordered
+                if len(ordered) >= 24:
+                    break
+        job.stop_candidates[uid] = ordered
 
-        job.trip_data = trip_data
-        job.original_trip_data = copy.deepcopy(trip_data)
-        job_manager.update(job.job_id, status="ready", stage="ready", message="Itinerary ready", progress=1.0)
+    job.trip_data = trip_data
+    job.original_trip_data = copy.deepcopy(trip_data)
+    job_manager.update(job.job_id, status="ready", stage="ready", message="Itinerary ready", progress=1.0)
+    return trip_data
+
+
+@app.post("/api/scan")
+def scan_photos(req: ScanRequest) -> Dict[str, Any]:
+    job = _prepare_scan_job(req)
+    try:
+        trip_data = _execute_scan_job(job)
         return {"job_id": job.job_id, "trip_data": trip_data}
     except Exception as exc:
         job_manager.update(job.job_id, status="error", stage="error", message=str(exc), error=str(exc))
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/scan/start")
+def start_scan_async(req: ScanRequest) -> Dict[str, Any]:
+    """Start Stage 1 scan asynchronously so the UI can stream live SSE progress."""
+    job = _prepare_scan_job(req)
+
+    def _worker() -> None:
+        try:
+            _execute_scan_job(job)
+        except Exception as exc:
+            job_manager.update(job.job_id, status="error", stage="error", message=str(exc), error=str(exc))
+
+    threading.Thread(target=_worker, name=f"recap-scan-{job.job_id}", daemon=True).start()
+    return {"job_id": job.job_id, "job": job.to_public_dict()}
+
+
+@app.get("/api/jobs/{job_id}/itinerary")
+def get_itinerary(job_id: str) -> Dict[str, Any]:
+    job = job_manager.get_job(job_id)
+    if not job or not job.trip_data:
+        raise HTTPException(status_code=404, detail="Itinerary not ready")
+    return {"job_id": job_id, "trip_data": job.trip_data}
 
 
 def _normalize_iso_date(raw: Optional[str], fallback: str) -> str:
@@ -845,10 +880,12 @@ def get_job_status(job_id: str) -> Dict[str, Any]:
 
 
 @app.get("/api/jobs/{job_id}/events")
-async def stream_job_events(job_id: str) -> StreamingResponse:
+async def stream_job_events(job_id: str, mode: str = Query("render")) -> StreamingResponse:
     job = job_manager.get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+
+    terminal = {"ready", "error"} if mode == "scan" else {"done", "error", "cancelled"}
 
     async def _gen():
         last_sent = ""
@@ -860,9 +897,9 @@ async def stream_job_events(job_id: str) -> StreamingResponse:
             if payload != last_sent:
                 yield f"data: {payload}\n\n"
                 last_sent = payload
-            if cur.status in {"done", "error", "cancelled"}:
+            if cur.status in terminal:
                 break
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(0.35)
 
     return StreamingResponse(_gen(), media_type="text/event-stream")
 

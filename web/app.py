@@ -167,8 +167,8 @@ class RenderRequest(BaseModel):
     units: str = Field("km", pattern="^(km|mi)$")
     show_photos: bool = True
     resolution: str = Field("1080x1920", pattern=r"^\d+x\d+$")
-    fps: int = Field(60, ge=24, le=60)
-    duration_sec: float = Field(40.0, ge=10.0, le=180.0)
+    fps: int = Field(30, ge=24, le=60)
+    duration_sec: float = Field(40.0, ge=12.0, le=180.0)
     output_dir: Optional[str] = None
     use_nvenc: Optional[bool] = None
     use_gpu_webgl: Optional[bool] = None

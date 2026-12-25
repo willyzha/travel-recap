@@ -10,9 +10,9 @@
 
   const params = new URLSearchParams(window.location.search);
   const CAPTURE_MODE = params.get("capture") === "1";
-  const DURATION_SEC = parseFloat(params.get("duration") || "35");
+  const DURATION_SEC = parseFloat(params.get("duration") || "40");
   const INTRO_SEC = parseFloat(params.get("intro") || "2.5");
-  const OUTRO_SEC = parseFloat(params.get("outro") || "4.0");
+  const OUTRO_SEC = parseFloat(params.get("outro") || "7.5");
   const DATA_URL = params.get("data") || "/data/trip_data.json";
   const THEME = (params.get("theme") || "editorial").toLowerCase() === "apple" ? "apple" : "editorial";
   const URL_UNITS = (params.get("units") || "").toLowerCase();
@@ -66,6 +66,11 @@
   function easeInOutCubic(t) {
     const u = clamp(t, 0, 1);
     return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+  }
+
+  function easeInOutSine(t) {
+    const u = clamp(t, 0, 1);
+    return 0.5 - 0.5 * Math.cos(Math.PI * u);
   }
 
   /** Human-edited Graph-Editor curve: confident launch + long silky deceleration into arrival. */
@@ -278,7 +283,7 @@
         const hasRoadPoly = !isFlight && Array.isArray(stop.route_coords) && stop.route_coords.length >= 2;
         const pathPts = hasRoadPoly
           ? stop.route_coords
-          : buildGreatCirclePoints([prev.lon, prev.lat], [stop.lon, stop.lat], 96);
+          : buildGreatCirclePoints([prev.lon, prev.lat], [stop.lon, stop.lat], 140);
         const pathCum = hasRoadPoly ? buildPolylineCumNorm(pathPts) : null;
 
         let travelWeight;
@@ -572,11 +577,8 @@
     }
 
     function computeOutroZoom(isPortrait) {
-      // Fit the entire year's travel web + full circular globe horizon inside the bottom (portrait) or right (landscape) pane
-      if (overviewSpreadDeg > 60) return isPortrait ? 0.98 : 1.04;
-      if (overviewSpreadDeg > 38) return isPortrait ? 1.38 : 1.48;
-      if (overviewSpreadDeg > 20) return isPortrait ? 1.85 : 2.00;
-      return isPortrait ? 2.35 : 2.50;
+      // MapLibre globe scales proportionally with viewport size; 0.98 (portrait) / 1.04 (landscape) fills ~86% of the globe pane cleanly
+      return isPortrait ? 0.98 : 1.04;
     }
 
     // Initialize MapLibre GL JS v5 with ESRI World Imagery satellite raster tiles
@@ -680,8 +682,11 @@
       return Math.sin(tSec * 0.14) * 3.0;
     }
 
-    function computeFlightArcLift(distKm) {
-      return clamp(12 + Math.sqrt(Math.max(0, distKm)) * 0.68, 16, 56);
+    function computeFlightArcLift(distKm, zoom) {
+      const base = clamp(12 + Math.sqrt(Math.max(0, distKm)) * 0.68, 16, 56);
+      // At zoomed-out full-globe scale, keep arcs gracefully hugging the atmosphere instead of poking out into space
+      const zoomScale = zoom !== undefined ? clamp((zoom - 0.6) / 2.4, 0.20, 1.0) : 1.0;
+      return base * zoomScale;
     }
 
     function computeStopZoom(stop, isPortrait) {
@@ -727,30 +732,100 @@
       return slerpLonLat([leg.fromStop.lon, leg.fromStop.lat], [leg.toStop.lon, leg.toStop.lat], u);
     }
 
-    function projectWithAltitude(lonLat, altitudePx, centerVec, screenCenterX, screenCenterY) {
+    function isPointOccludedByGlobe(lonLat, centerVec) {
       const v = lonLatToVec3(lonLat[0], lonLat[1]);
       const facing = dot3(v, centerVec);
-      if (facing < -0.05) return null;
+      // Fast reject for far hemisphere
+      if (facing <= 0.01) return true;
+      // Use MapLibre GL JS v5's exact perspective globe horizon test (accounts for zoom, pitch, camera distance & padding)
+      if (map.transform && typeof map.transform.isLocationOccluded === "function") {
+        try {
+          if (map.transform.isLocationOccluded(new maplibregl.LngLat(lonLat[0], lonLat[1]))) {
+            return true;
+          }
+        } catch (_err) {
+          // fall through to geometric fallback
+        }
+      }
+      return false;
+    }
+
+    function projectWithAltitude(lonLat, altitudePx, centerVec, screenCenterX, screenCenterY, zoom) {
+      if (isPointOccludedByGlobe(lonLat, centerVec)) return null;
+      const v = lonLatToVec3(lonLat[0], lonLat[1]);
+      const facing = dot3(v, centerVec);
 
       const p = map.project(lonLat);
       if (altitudePx <= 0.1) {
         return { x: p.x, y: p.y, facing };
       }
 
+      // Smoothly taper altitude lift to 0 near the Earth's horizon limb so arcs tuck cleanly behind the sphere
+      const limbTaper = smoothstep((facing - 0.24) / 0.34);
+      const effAlt = altitudePx * limbTaper;
+      if (effAlt <= 0.1) {
+        return { x: p.x, y: p.y, facing };
+      }
+
       const dx = p.x - screenCenterX;
       const dy = p.y - screenCenterY;
       const r = Math.hypot(dx, dy);
-      const radialBlend = Math.min(1, r / 240) * 0.30;
-      let nx = r > 1 ? (dx / r) * radialBlend : 0;
-      let ny = (r > 1 ? (dy / r) * radialBlend : 0) - 1.0;
+      // At globe scale, lift radially outward from globe center; zoomed in, blend with screen-up
+      const z = zoom !== undefined ? zoom : 3.5;
+      const isGlobeView = clamp((3.2 - z) / 1.8, 0, 1);
+      const radialWeight = lerp(Math.min(1, r / 240) * 0.30, 0.92, isGlobeView);
+      const upWeight = 1.0 - isGlobeView * 0.85;
+      let nx = r > 1 ? (dx / r) * radialWeight : 0;
+      let ny = (r > 1 ? (dy / r) * radialWeight : 0) - upWeight;
       const nLen = Math.hypot(nx, ny) || 1;
       nx /= nLen;
       ny /= nLen;
       return {
-        x: p.x + nx * altitudePx,
-        y: p.y + ny * altitudePx,
+        x: p.x + nx * effAlt,
+        y: p.y + ny * effAlt,
         facing,
       };
+    }
+
+    /** Project an array of [lon, lat] points (with optional per-point altitude) and binary-search exact horizon crossings. */
+    function projectPathWithHorizonClip(lonLats, altFn, centerVec, scx, scy, zoom) {
+      const out = [];
+      for (let i = 0; i < lonLats.length; i++) {
+        const ll = lonLats[i];
+        const alt = altFn ? altFn(i, lonLats.length) : 0;
+        const curr = projectWithAltitude(ll, alt, centerVec, scx, scy, zoom);
+        if (i > 0) {
+          const prevLL = lonLats[i - 1];
+          const prevAlt = altFn ? altFn(i - 1, lonLats.length) : 0;
+          const prevVis = out.length > 0 && out[out.length - 1] !== null;
+          const currVis = curr !== null;
+          if (prevVis !== currVis) {
+            // Binary-search exact visible point just inside the Earth's horizon limb
+            let lo = 0, hi = 1;
+            let bestPt = null;
+            for (let step = 0; step < 7; step++) {
+              const mid = (lo + hi) * 0.5;
+              const midLL = slerpLonLat(prevLL, ll, mid);
+              const midAlt = lerp(prevAlt, alt, mid);
+              const midPt = projectWithAltitude(midLL, midAlt, centerVec, scx, scy, zoom);
+              if (prevVis) {
+                if (midPt) { bestPt = midPt; lo = mid; } else { hi = mid; }
+              } else {
+                if (midPt) { bestPt = midPt; hi = mid; } else { lo = mid; }
+              }
+            }
+            if (prevVis) {
+              if (bestPt) out.push(bestPt);
+              out.push(null);
+            } else {
+              out.push(null);
+              if (bestPt) out.push(bestPt);
+            }
+          }
+        }
+        out.push(curr);
+      }
+      return out;
     }
 
     function strokeVisibleSegments(pts, maxJumpPx) {
@@ -805,6 +880,7 @@
       arcCtx.clearRect(0, 0, w, h);
 
       const center = map.getCenter();
+      const curZoom = map.getZoom();
       const centerVec = lonLatToVec3(center.lng, center.lat);
       const centerPx = map.project(center);
       const scx = Number.isFinite(centerPx.x) ? centerPx.x : w * 0.5;
@@ -820,7 +896,7 @@
             ? slicePolyline(leg.gcPoints, leg.pathCum, leg.progress)
             : leg.gcPoints.slice(0, Math.max(2, Math.floor(leg.progress * (leg.gcPoints.length - 1)) + 1));
 
-          const groundPts = roadSlice.map((ll) => projectWithAltitude(ll, 0, centerVec, scx, scy));
+          const groundPts = projectPathWithHorizonClip(roadSlice, null, centerVec, scx, scy);
 
           arcCtx.save();
           arcCtx.lineCap = "round";
@@ -843,7 +919,7 @@
             ? slicePolyline(leg.gcPoints, leg.pathCum, leg.progress)
             : leg.gcPoints.slice(0, Math.max(2, Math.floor(leg.progress * (leg.gcPoints.length - 1)) + 1));
 
-          const groundPts = railSlice.map((ll) => projectWithAltitude(ll, 0, centerVec, scx, scy));
+          const groundPts = projectPathWithHorizonClip(railSlice, null, centerVec, scx, scy);
 
           arcCtx.save();
           arcCtx.lineCap = "round";
@@ -878,20 +954,26 @@
           const tipLL = leg.isActive
             ? slerpLonLat([leg.fromStop.lon, leg.fromStop.lat], [leg.toStop.lon, leg.toStop.lat], leg.progress)
             : null;
-          const maxLift = computeFlightArcLift(leg.distKm);
-          const groundPts = [];
-          const arcPts = [];
-
+          const maxLift = computeFlightArcLift(leg.distKm, curZoom);
+          const flightLLs = [];
+          const flightUs = [];
           for (let i = 0; i <= maxIdx; i++) {
-            const u = i / (totalPts - 1);
-            const lift = Math.sin(Math.PI * u) * maxLift;
-            groundPts.push(projectWithAltitude(leg.gcPoints[i], 0, centerVec, scx, scy));
-            arcPts.push(projectWithAltitude(leg.gcPoints[i], lift, centerVec, scx, scy));
+            flightLLs.push(leg.gcPoints[i]);
+            flightUs.push(i / (totalPts - 1));
           }
           if (tipLL) {
-            groundPts.push(projectWithAltitude(tipLL, 0, centerVec, scx, scy));
-            arcPts.push(projectWithAltitude(tipLL, Math.sin(Math.PI * leg.progress) * maxLift, centerVec, scx, scy));
+            flightLLs.push(tipLL);
+            flightUs.push(leg.progress);
           }
+          const groundPts = projectPathWithHorizonClip(flightLLs, null, centerVec, scx, scy, curZoom);
+          const arcPts = projectPathWithHorizonClip(
+            flightLLs,
+            (i) => Math.sin(Math.PI * flightUs[i]) * maxLift,
+            centerVec,
+            scx,
+            scy,
+            curZoom
+          );
 
           arcCtx.save();
           arcCtx.lineCap = "round";
@@ -1019,13 +1101,13 @@
         const leg = state.activeTravel;
         const u = clamp(leg.progress, 0.005, 0.995);
         const uPrev = Math.max(0, u - 0.015);
-        const maxLift = leg.mode === "flight" ? computeFlightArcLift(leg.distKm) : 0;
+        const maxLift = leg.mode === "flight" ? computeFlightArcLift(leg.distKm, curZoom) : 0;
 
         const currLL = sampleLegPosition(leg, u);
         const prevLL = sampleLegPosition(leg, uPrev);
 
-        const currPt = projectWithAltitude(currLL, Math.sin(Math.PI * u) * maxLift, centerVec, scx, scy);
-        const prevPt = projectWithAltitude(prevLL, Math.sin(Math.PI * uPrev) * maxLift, centerVec, scx, scy);
+        const currPt = projectWithAltitude(currLL, Math.sin(Math.PI * u) * maxLift, centerVec, scx, scy, curZoom);
+        const prevPt = projectWithAltitude(prevLL, Math.sin(Math.PI * uPrev) * maxLift, centerVec, scx, scy, curZoom);
 
         if (currPt && prevPt) {
           const angle = Math.atan2(currPt.y - prevPt.y, currPt.x - prevPt.x);
@@ -1133,10 +1215,13 @@
         }
 
         const lastStop = stops[stops.length - 1] || { lon: overviewCenter[0], lat: overviewCenter[1], skip_photo: true, index: -1 };
-        const pullU = easeInOutCubic(clamp(u / 0.42, 0, 1));
-        const camLL = slerpLonLat([lastStop.lon, lastStop.lat], overviewCenter, pullU);
-        // Gentle centered orbit keeps every route leg framed cleanly inside the visible globe pane
-        const orbitLon = camLL[0] + lerp(-3, 5, u) * pullU;
+        const pullU = easeInOutCubic(clamp(u / 0.22, 0, 1));
+        const targetLat = clamp(overviewCenter[1], -32, 34);
+        const camLL = slerpLonLat([lastStop.lon, lastStop.lat], [overviewCenter[0], targetLat], pullU);
+        // Smooth full 360° Earth rotation (west-to-east natural spin) showing every continent & city label
+        const spinU = easeInOutSine(clamp((u - 0.14) / 0.86, 0, 1));
+        const rawLon = camLL[0] - 360.0 * spinU;
+        const orbitLon = (((rawLon + 180) % 360) + 360) % 360 - 180;
         const startOutroZoom = stops.length ? computeStopZoom(lastStop, isPortrait) : (isPortrait ? 4.8 : 5.2);
         const targetOutroZoom = computeOutroZoom(isPortrait);
 

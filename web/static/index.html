@@ -429,11 +429,11 @@
             <div>
               <div class="label-row">
                 <label>Frame Rate (FPS)</label>
-                <button class="field-reset" type="button" data-reset-for="fps" title="Reset to 60 fps">↺ Reset</button>
+                <button class="field-reset" type="button" data-reset-for="fps" title="Reset to 30 fps">↺ Reset</button>
               </div>
               <select id="fps">
-                <option value="60" selected>60 fps (Ultra Smooth)</option>
-                <option value="30">30 fps (Faster Render)</option>
+                <option value="30" selected>30 fps (Fast & Smooth — Default)</option>
+                <option value="60">60 fps (Ultra Smooth)</option>
               </select>
             </div>
           </div>
@@ -744,7 +744,7 @@ function getAdvDefault(id) {
     case "flight-thresh-km": return "500";
     case "people-mode": return "any";
     case "person-name": return "";
-    case "fps": return "60";
+    case "fps": return "30";
     case "start-from-home": return true;
     case "skip-home-photos": return true;
     case "include-partners": return false;
@@ -1378,7 +1378,7 @@ document.getElementById("btn-render").onclick = async () => {
       units: document.getElementById("units").value,
       show_photos: document.getElementById("show-photos").value === "true",
       resolution: document.getElementById("resolution").value,
-      fps: parseInt(document.getElementById("fps").value, 10) || 60,
+      fps: parseInt(document.getElementById("fps").value, 10) || 30,
       duration_sec: parseFloat(document.getElementById("duration").value),
       output_dir: state.desktopMode ? (document.getElementById("output-dir").value.trim() || null) : null,
       use_nvenc: state.nvencAvailable ? document.getElementById("use-nvenc").checked : false,

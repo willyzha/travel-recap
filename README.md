@@ -60,7 +60,7 @@ uv pip install --python .venv/bin/python -r requirements.txt
 # Preview your detected trips from a local photo folder
 ./run.sh --folder ~/Pictures/2026 --year 2026 --auto-home --dry-run
 
-# Render a vertical 60 fps MP4 to ./output/
+# Render a vertical 30 fps MP4 to ./output/
 ./run.sh --folder ~/Pictures/2026 --year 2026 --auto-home --theme editorial --units km
 
 # Render a map-only cut (no photos) in miles

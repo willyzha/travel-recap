@@ -1260,14 +1260,21 @@ async def stream_job_events(job_id: str, mode: str = Query("render")) -> Streami
 
     async def _gen():
         last_sent = ""
+        last_ping = time.monotonic()
         while True:
             cur = job_manager.get_job(job_id)
             if not cur:
                 break
             payload = json.dumps(cur.to_public_dict())
+            now_m = time.monotonic()
             if payload != last_sent:
                 yield f"data: {payload}\n\n"
                 last_sent = payload
+                last_ping = now_m
+            elif now_m - last_ping >= 8.0:
+                # Keepalive comment prevents idle SSE timeouts through reverse proxies / browsers
+                yield ": keepalive\n\n"
+                last_ping = now_m
             if cur.status in terminal:
                 break
             await asyncio.sleep(0.35)

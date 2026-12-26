@@ -294,6 +294,64 @@ class ImmichClient:
         self._raise_for_status(resp)
         return resp.json()
 
+    def search_metadata_for_year(
+        self,
+        year: int,
+        target_ids: Optional[set[str]] = None,
+        progress_cb: Optional[Callable[[str, float], None]] = None,
+    ) -> Dict[str, Dict[str, Any]]:
+        """Bulk-hydrate asset metadata (timestamps, favorites, dimensions, people) in pages of 1000.
+
+        Reduces thousands of per-asset GET calls down to a handful of fast POST requests (~50-100x faster
+        and much gentler on reverse proxies / Cloudflare). Returns {asset_id: summary_dict}.
+        """
+        url = f"{self.base_url}/api/search/metadata"
+        summaries: Dict[str, Dict[str, Any]] = {}
+        page = 1
+        max_pages = 80  # Up to 80,000 assets/year safety cap
+        while page <= max_pages:
+            body: Dict[str, Any] = {
+                "takenAfter": f"{year - 1}-12-30T00:00:00Z",
+                "takenBefore": f"{year + 1}-01-02T23:59:59Z",
+                "withExif": True,
+                "withPeople": True,
+                "size": 1000,
+                "page": page,
+            }
+            resp = self.session.post(url, json=body, timeout=self.timeout)
+            if resp.status_code >= 400:
+                # Older Immich versions or restricted keys fall back cleanly to per-asset GET
+                return summaries
+            payload = resp.json()
+            assets_obj = payload.get("assets") or {}
+            items = assets_obj.get("items") or []
+            if not items:
+                break
+            for it in items:
+                aid = str(it.get("id") or "")
+                if not aid:
+                    continue
+                if target_ids is None or aid in target_ids:
+                    summary = _extract_asset_summary(it)
+                    if summary.get("timestamp"):
+                        summaries[aid] = summary
+            if progress_cb and target_ids:
+                frac = min(1.0, len(summaries) / max(1, len(target_ids)))
+                progress_cb(
+                    f"Loading photo timestamps ({len(summaries):,}/{len(target_ids):,})...",
+                    0.12 + 0.32 * frac,
+                )
+            if target_ids is not None and len(summaries) >= len(target_ids):
+                break
+            nxt = assets_obj.get("nextPage")
+            if not nxt:
+                break
+            try:
+                page = int(nxt)
+            except (TypeError, ValueError):
+                break
+        return summaries
+
     def smart_search(
         self,
         query: str,
@@ -465,26 +523,49 @@ class ImmichProvider:
                     missing_ids.append(str(aid))
 
         if missing_ids:
-            print(f"[Stage 1] Hydrating timestamps for {len(missing_ids)} assets via GET /api/assets/{{id}}...")
+            # Fast path: bulk paginate /api/search/metadata (1,000 assets/request instead of 1 request/photo)
+            missing_set = set(missing_ids)
+            try:
+                if progress_cb:
+                    progress_cb(f"Loading metadata for {len(missing_ids):,} photos...", 0.12)
+                bulk_meta = self.client.search_metadata_for_year(
+                    year=year,
+                    target_ids=missing_set,
+                    progress_cb=progress_cb,
+                )
+                for aid, meta in bulk_meta.items():
+                    meta_cache[aid] = meta
+                    cache_dirty = True
+                remaining_ids = [aid for aid in missing_ids if aid not in meta_cache]
+                print(
+                    f"[Stage 1] Bulk-hydrated {len(bulk_meta)}/{len(missing_ids)} assets via /api/search/metadata "
+                    f"({len(remaining_ids)} remaining)."
+                )
+            except Exception as exc:
+                print(f"[Stage 1] Bulk metadata search unavailable ({exc}); falling back to per-asset lookup.")
+                remaining_ids = list(missing_ids)
 
-            def _fetch_one(asset_id: str) -> Tuple[str, Optional[Dict[str, Any]]]:
-                try:
-                    return asset_id, _extract_asset_summary(self.client.fetch_asset_metadata(asset_id))
-                except Exception:
-                    return asset_id, None
+            if remaining_ids:
+                print(f"[Stage 1] Hydrating timestamps for {len(remaining_ids)} remaining assets via GET /api/assets/{{id}}...")
 
-            with ThreadPoolExecutor(max_workers=6) as pool:
-                futures = [pool.submit(_fetch_one, aid) for aid in missing_ids]
-                for done, fut in enumerate(as_completed(futures), 1):
-                    aid, meta = fut.result()
-                    if meta and meta.get("timestamp"):
-                        meta_cache[aid] = meta
-                        cache_dirty = True
-                    if progress_cb and (done % 250 == 0 or done == len(missing_ids)):
-                        progress_cb(
-                            f"Loading photo timestamps ({done}/{len(missing_ids)})...",
-                            0.10 + 0.35 * (done / len(missing_ids)),
-                        )
+                def _fetch_one(asset_id: str) -> Tuple[str, Optional[Dict[str, Any]]]:
+                    try:
+                        return asset_id, _extract_asset_summary(self.client.fetch_asset_metadata(asset_id))
+                    except Exception:
+                        return asset_id, None
+
+                with ThreadPoolExecutor(max_workers=6) as pool:
+                    futures = [pool.submit(_fetch_one, aid) for aid in remaining_ids]
+                    for done, fut in enumerate(as_completed(futures), 1):
+                        aid, meta = fut.result()
+                        if meta and meta.get("timestamp"):
+                            meta_cache[aid] = meta
+                            cache_dirty = True
+                        if progress_cb and (done % 100 == 0 or done == len(remaining_ids)):
+                            progress_cb(
+                                f"Loading remaining photo timestamps ({done}/{len(remaining_ids)})...",
+                                0.38 + 0.10 * (done / len(remaining_ids)),
+                            )
             if cache_dirty:
                 self._save_cache(meta_cache)
 

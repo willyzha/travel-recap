@@ -263,6 +263,15 @@
     .update-banner-text { font-size: 13px; color: var(--text); }
     .update-banner-text strong { color: #f6b289; }
     .update-banner-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .resume-banner {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      background: linear-gradient(90deg, rgba(73, 184, 142, 0.14), rgba(92, 200, 245, 0.10));
+      border: 1px solid rgba(73, 184, 142, 0.42);
+      border-radius: 14px; padding: 13px 16px; margin-bottom: 18px;
+    }
+    .resume-banner-text { font-size: 13px; color: var(--text); }
+    .resume-banner-text strong { color: #7ee2bb; }
+    .resume-banner-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
   </style>
 </head>
 <body>
@@ -292,6 +301,18 @@
         <a class="btn btn-sm hidden" id="btn-download-update" target="_blank" rel="noopener">Download Update</a>
         <a class="btn btn-ghost btn-sm" id="btn-release-notes" target="_blank" rel="noopener">Release Notes</a>
         <button class="btn-icon" id="btn-dismiss-update" type="button" title="Dismiss">×</button>
+      </div>
+    </div>
+
+    <!-- Saved Session Resume Banner (shown automatically if previous stops/edits exist on disk) -->
+    <div class="resume-banner hidden" id="resume-banner">
+      <div>
+        <div class="resume-banner-text" id="resume-banner-msg"></div>
+        <div class="resume-banner-sub" id="resume-banner-sub"></div>
+      </div>
+      <div class="row">
+        <button class="btn btn-green btn-sm" id="btn-resume-session" type="button">Resume Session</button>
+        <button class="btn btn-ghost btn-sm" id="btn-start-fresh" type="button">Start Fresh</button>
       </div>
     </div>
 
@@ -812,9 +833,242 @@ async function init() {
       if (navigator.sendBeacon) navigator.sendBeacon("/api/native/shutdown");
     });
   }
+  // Restore saved Step 1 settings & check for a resumable session from disk
+  await restoreSavedState();
   // Quiet background check for a newer GitHub Release (never blocks startup)
   checkForUpdates(false);
 }
+
+// ---------- Persistent Form State & Session Resume (never saves passwords or API keys) ----------
+let resumableJobInfo = null;
+let saveStateTimer = null;
+
+function setSourceTab(src) {
+  if (!["local", "immich", "demo"].includes(src)) return;
+  state.source = src;
+  document.querySelectorAll(".tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.source === src);
+  });
+  document.getElementById("src-local").classList.toggle("hidden", src !== "local");
+  document.getElementById("src-immich").classList.toggle("hidden", src !== "immich");
+}
+
+function collectPersistableForm() {
+  return {
+    source: state.source,
+    local_folder: document.getElementById("local-folder").value.trim(),
+    immich_url: document.getElementById("immich-url").value.trim(),
+    immich_email: document.getElementById("immich-email").value.trim(),
+    year: document.getElementById("year").value,
+    title: document.getElementById("title").value,
+    subtitle: document.getElementById("subtitle").value,
+    theme: document.getElementById("theme").value,
+    show_photos: document.getElementById("show-photos").value,
+    units: document.getElementById("units").value,
+    resolution: document.getElementById("resolution").value,
+    duration: document.getElementById("duration").value,
+    home_base: state.homeBase,
+    home_city_text: document.getElementById("home-city").value.trim(),
+    secondary_bases: state.secondaryBases,
+    detail_preset: document.getElementById("detail-preset").value,
+    home_radius_km: document.getElementById("home-radius-km").value,
+    cluster_dist_km: document.getElementById("cluster-dist-km").value,
+    min_photos: document.getElementById("min-photos").value,
+    min_trip_km: document.getElementById("min-trip-km").value,
+    flight_thresh_km: document.getElementById("flight-thresh-km").value,
+    people_mode: document.getElementById("people-mode").value,
+    person_name: document.getElementById("person-name").value,
+    fps: document.getElementById("fps").value,
+    basemap: document.getElementById("basemap").value,
+    outro_sec: document.getElementById("outro-sec").value,
+    start_from_home: document.getElementById("start-from-home").checked,
+    skip_home_photos: document.getElementById("skip-home-photos").checked,
+    include_partners: document.getElementById("include-partners").checked,
+    use_gpu_webgl: document.getElementById("use-gpu-webgl").checked,
+    use_nvenc: document.getElementById("use-nvenc").checked,
+    output_dir: document.getElementById("output-dir").value.trim(),
+  };
+}
+
+function scheduleSaveUiState() {
+  clearTimeout(saveStateTimer);
+  saveStateTimer = setTimeout(() => {
+    fetch("/api/state", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        form: collectPersistableForm(),
+        last_job_id: state.jobId || null,
+      }),
+    }).catch(() => {});
+  }, 400);
+}
+
+function formatTimeAgo(tsSec) {
+  if (!tsSec) return "recently";
+  const diff = Math.max(0, Math.round(Date.now() / 1000 - tsSec));
+  if (diff < 60) return "just now";
+  if (diff < 3600) return `${Math.round(diff / 60)}m ago`;
+  if (diff < 86400) return `${Math.round(diff / 3600)}h ago`;
+  return `${Math.round(diff / 86400)}d ago`;
+}
+
+function applySavedForm(f) {
+  if (!f || typeof f !== "object") return;
+  if (f.source) setSourceTab(f.source);
+  const setVal = (id, v) => {
+    const el = document.getElementById(id);
+    if (el && v !== undefined && v !== null && v !== "") el.value = String(v);
+  };
+  const setChk = (id, v) => {
+    const el = document.getElementById(id);
+    if (el && typeof v === "boolean") el.checked = v;
+  };
+  setVal("local-folder", f.local_folder);
+  setVal("immich-url", f.immich_url);
+  setVal("immich-email", f.immich_email);
+  setVal("year", f.year);
+  setVal("title", f.title);
+  if (f.subtitle !== undefined) document.getElementById("subtitle").value = String(f.subtitle || "");
+  setVal("theme", f.theme);
+  setVal("show-photos", f.show_photos);
+  setVal("units", f.units);
+  setVal("resolution", f.resolution);
+  setVal("duration", f.duration);
+  setVal("home-radius-km", f.home_radius_km);
+  setVal("cluster-dist-km", f.cluster_dist_km);
+  setVal("min-photos", f.min_photos);
+  setVal("min-trip-km", f.min_trip_km);
+  setVal("flight-thresh-km", f.flight_thresh_km);
+  setVal("people-mode", f.people_mode);
+  if (f.people_mode) {
+    document.getElementById("person-name-wrap").classList.toggle("hidden", f.people_mode !== "me");
+  }
+  if (f.person_name !== undefined) document.getElementById("person-name").value = String(f.person_name || "");
+  setVal("fps", f.fps);
+  setVal("basemap", f.basemap);
+  setVal("outro-sec", f.outro_sec);
+  if (state.desktopMode && f.output_dir) setVal("output-dir", f.output_dir);
+  setChk("start-from-home", f.start_from_home);
+  setChk("skip-home-photos", f.skip_home_photos);
+  setChk("include-partners", f.include_partners);
+  setChk("use-gpu-webgl", f.use_gpu_webgl);
+  if (state.nvencAvailable) setChk("use-nvenc", f.use_nvenc);
+  if (f.home_base && f.home_base.label) {
+    state.homeBase = f.home_base;
+    document.getElementById("home-city").value = f.home_base.label;
+  } else if (f.home_city_text) {
+    document.getElementById("home-city").value = f.home_city_text;
+  }
+  if (Array.isArray(f.secondary_bases) && f.secondary_bases.length) {
+    state.secondaryBases = f.secondary_bases;
+    renderSecondaryChips();
+  }
+  syncPresetFromNumbers();
+  refreshAdvancedResetButtons();
+}
+
+async function restoreSavedState() {
+  try {
+    const res = await fetch("/api/state");
+    if (!res.ok) return;
+    const data = await res.json();
+    applySavedForm(data.form || {});
+    if (data.resumable_job && data.resumable_job.job_id) {
+      resumableJobInfo = data.resumable_job;
+      const rj = resumableJobInfo;
+      const stateDesc = rj.has_video ? "rendered video ready" : `${rj.stop_count} stops ready to edit & render`;
+      document.getElementById("resume-banner-msg").innerHTML =
+        `Resume previous session: <strong>${escAttr(rj.title)}</strong> (${stateDesc})`;
+      document.getElementById("resume-banner-sub").textContent =
+        `Last saved ${formatTimeAgo(rj.updated_at)} — all your stop edits, custom photos & settings were preserved.`;
+      document.getElementById("resume-banner").classList.remove("hidden");
+    }
+  } catch (_) {}
+}
+
+document.getElementById("btn-resume-session").onclick = async () => {
+  if (!resumableJobInfo || !resumableJobInfo.job_id) return;
+  const btn = document.getElementById("btn-resume-session");
+  btn.disabled = true;
+  btn.textContent = "Restoring…";
+  try {
+    const res = await fetch(`/api/jobs/${resumableJobInfo.job_id}/resume`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Could not restore session.");
+
+    state.jobId = data.job_id;
+    state.tripData = data.trip_data;
+    state.thumbCacheBust++;
+    if (data.config) {
+      if (data.config.source) setSourceTab(data.config.source);
+      if (data.config.year) document.getElementById("year").value = data.config.year;
+      if (data.config.title_text) document.getElementById("title").value = data.config.title_text;
+      if (data.config.subtitle_text !== undefined) document.getElementById("subtitle").value = data.config.subtitle_text;
+      if (data.config.theme) document.getElementById("theme").value = data.config.theme;
+      if (data.config.units) document.getElementById("units").value = data.config.units;
+      if (data.config.basemap) document.getElementById("basemap").value = data.config.basemap;
+      if (data.config.show_photos !== undefined) document.getElementById("show-photos").value = String(Boolean(data.config.show_photos));
+      if (data.config.duration_sec) document.getElementById("duration").value = data.config.duration_sec;
+      if (data.config.outro_sec) document.getElementById("outro-sec").value = data.config.outro_sec;
+      refreshAdvancedResetButtons();
+    }
+
+    renderStopsTable(state.tripData);
+    document.getElementById("step-2").classList.remove("hidden");
+    document.getElementById("resume-banner").classList.add("hidden");
+    const editEl = document.getElementById("edit-status");
+    editEl.className = "status-line ok";
+    editEl.textContent = "Session restored — pick up right where you left off.";
+
+    // If a video was already rendered before closing, restore Step 3 player & download too
+    const j = data.job || {};
+    if (j.has_video) {
+      document.getElementById("step-3").classList.remove("hidden");
+      document.getElementById("btn-cancel-render").classList.add("hidden");
+      document.getElementById("progress-fill").style.width = "100%";
+      const rStat = document.getElementById("render-status");
+      rStat.className = "status-line ok";
+      rStat.textContent = j.message || "Previously rendered video restored!";
+      document.getElementById("result-area").classList.remove("hidden");
+      document.getElementById("video-preview").src = `/api/jobs/${state.jobId}/preview?v=${Date.now()}`;
+      const dl = document.getElementById("btn-download");
+      dl.href = `/api/jobs/${state.jobId}/download`;
+      dl.download = j.video_name || "travel-recap.mp4";
+      const isDraft = (j.video_name || "").includes("-draft.mp4");
+      dl.textContent = isDraft ? "Download Draft MP4" : "Download MP4";
+      document.getElementById("btn-upgrade-full").classList.toggle("hidden", !isDraft);
+      if (state.desktopMode && j.exported_path) {
+        state.exportedPath = j.exported_path;
+        document.getElementById("btn-open-folder").classList.remove("hidden");
+        document.getElementById("export-status").className = "status-line ok";
+        document.getElementById("export-status").textContent = `Saved to ${j.exported_path}`;
+      }
+    }
+    document.getElementById("step-2").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (err) {
+    document.getElementById("resume-banner-sub").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Resume Session";
+  }
+};
+
+document.getElementById("btn-start-fresh").onclick = async () => {
+  document.getElementById("resume-banner").classList.add("hidden");
+  resumableJobInfo = null;
+  await fetch("/api/state/clear-resume", { method: "POST" }).catch(() => {});
+};
+
+// Auto-save Step 1 preferences whenever the user edits any non-secret field
+document.getElementById("step-1").addEventListener("input", (ev) => {
+  if (ev.target && (ev.target.id === "immich-password" || ev.target.id === "immich-apikey")) return;
+  scheduleSaveUiState();
+});
+document.getElementById("step-1").addEventListener("change", (ev) => {
+  if (ev.target && (ev.target.id === "immich-password" || ev.target.id === "immich-apikey")) return;
+  scheduleSaveUiState();
+});
 
 let latestUpdateInfo = null;
 
@@ -904,11 +1158,8 @@ document.getElementById("btn-install-update").onclick = async () => {
 // Source tabs
 document.querySelectorAll(".tab").forEach((btn) => {
   btn.onclick = () => {
-    document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
-    btn.classList.add("active");
-    state.source = btn.dataset.source;
-    document.getElementById("src-local").classList.toggle("hidden", state.source !== "local");
-    document.getElementById("src-immich").classList.toggle("hidden", state.source !== "immich");
+    setSourceTab(btn.dataset.source);
+    scheduleSaveUiState();
   };
 });
 
@@ -1039,13 +1290,17 @@ document.getElementById("people-mode").onchange = (e) => {
   }
 });
 document.querySelectorAll(".field-reset[data-reset-for]").forEach((btn) => {
-  btn.onclick = () => resetSingleAdvanced(btn.dataset.resetFor);
+  btn.onclick = () => {
+    resetSingleAdvanced(btn.dataset.resetFor);
+    scheduleSaveUiState();
+  };
 });
 document.getElementById("btn-reset-all-adv").onclick = () => {
   [
     "detail-preset", "people-mode", "person-name", "fps", "basemap", "outro-sec", "secondary-bases",
     "start-from-home", "skip-home-photos", "include-partners", "use-gpu-webgl", "use-nvenc",
   ].forEach(resetSingleAdvanced);
+  scheduleSaveUiState();
 };
 
 // Primary & Secondary Home Base autocomplete
@@ -1056,6 +1311,7 @@ wireCityAutocomplete(
   (c) => {
     document.getElementById("home-city").value = c.label;
     state.homeBase = c;
+    scheduleSaveUiState();
   }
 );
 
@@ -1070,6 +1326,7 @@ function renderSecondaryChips() {
       state.secondaryBases.splice(i, 1);
       renderSecondaryChips();
       refreshAdvancedResetButtons();
+      scheduleSaveUiState();
     };
     wrap.appendChild(chip);
   });
@@ -1083,6 +1340,7 @@ wireCityAutocomplete(
     if (!state.secondaryBases.some((x) => x.name === c.label)) {
       state.secondaryBases.push({ name: c.label, lat: c.lat, lon: c.lon });
       renderSecondaryChips();
+      scheduleSaveUiState();
     }
     document.getElementById("secondary-city").value = "";
   }
@@ -1104,14 +1362,20 @@ document.getElementById("btn-pick-input").onclick = async () => {
   const res = await fetch("/api/native/pick-folder?title=Choose+Photo+Folder", { method: "POST" });
   if (res.ok) {
     const data = await res.json();
-    if (data.path) document.getElementById("local-folder").value = data.path;
+    if (data.path) {
+      document.getElementById("local-folder").value = data.path;
+      scheduleSaveUiState();
+    }
   }
 };
 document.getElementById("btn-pick-output").onclick = async () => {
   const res = await fetch("/api/native/pick-folder?title=Choose+Output+Folder", { method: "POST" });
   if (res.ok) {
     const data = await res.json();
-    if (data.path) document.getElementById("output-dir").value = data.path;
+    if (data.path) {
+      document.getElementById("output-dir").value = data.path;
+      scheduleSaveUiState();
+    }
   }
 };
 document.getElementById("btn-open-folder").onclick = async () => {
@@ -1298,6 +1562,8 @@ document.getElementById("btn-scan").onclick = async () => {
 
     state.jobId = jobId;
     state.tripData = itinData.trip_data;
+    document.getElementById("resume-banner").classList.add("hidden");
+    scheduleSaveUiState();
     renderStopsTable(state.tripData);
     document.getElementById("step-2").classList.remove("hidden");
     progWrap.classList.add("hidden");

@@ -338,6 +338,88 @@ def test_immich_url_normalization() -> None:
     assert normalize_immich_url("localhost:2283/explore") == "http://localhost:2283"
 
 
+def test_save_and_resume_app_state_across_restart(tmp_path: Path) -> None:
+    import json
+
+    old_root = job_manager.jobs_root
+    old_jobs = dict(job_manager._jobs)
+    job_manager.jobs_root = tmp_path / "jobs"
+    job_manager.jobs_root.mkdir(parents=True, exist_ok=True)
+    job_manager._jobs.clear()
+    try:
+        client = TestClient(app)
+        # Save Step 1 preferences (confirming secrets are stripped before hitting disk)
+        put_resp = client.put(
+            "/api/state",
+            json={
+                "form": {
+                    "source": "demo",
+                    "year": "2026",
+                    "theme": "apple",
+                    "units": "mi",
+                    "immich_password": "should-never-be-saved",
+                    "api_key": "secret-should-be-stripped",
+                }
+            },
+        )
+        assert put_resp.status_code == 200
+        ui_file = job_manager.jobs_root.parent / "ui_state.json"
+        saved_raw = json.loads(ui_file.read_text(encoding="utf-8"))
+        assert "immich_password" not in saved_raw["form"]
+        assert "api_key" not in saved_raw["form"]
+        assert saved_raw["form"]["theme"] == "apple"
+
+        # Run a scan & apply an edit
+        scan_resp = client.post(
+            "/api/scan",
+            json={"source": "demo", "year": 2026, "show_photos": True, "units": "mi"},
+        )
+        assert scan_resp.status_code == 200
+        job_id = scan_resp.json()["job_id"]
+        stops = scan_resp.json()["trip_data"]["stops"]
+        edits = [
+            {
+                "uid": s["uid"],
+                "index": s["index"],
+                "label": "Boston Custom Edit, MA" if s["index"] == 1 else s["label"],
+                "transport_mode": s["transport_mode"],
+                "skip_photo": s["skip_photo"],
+                "deleted": False,
+            }
+            for s in stops
+        ]
+        assert client.put(f"/api/jobs/{job_id}/itinerary", json={"stops": edits}).status_code == 200
+
+        # Simulate app closing completely (wipe in-memory jobs & reload from disk)
+        job_manager._jobs.clear()
+        job_manager._load_persisted_jobs()
+
+        st_resp = client.get("/api/state")
+        assert st_resp.status_code == 200
+        st_body = st_resp.json()
+        assert st_body["form"]["theme"] == "apple"
+        assert st_body["resumable_job"] is not None
+        assert st_body["resumable_job"]["job_id"] == job_id
+
+        # Resume session and verify edited stop & Reset Auto-Scan both survive restart!
+        res_resp = client.get(f"/api/jobs/{job_id}/resume")
+        assert res_resp.status_code == 200
+        resumed = res_resp.json()
+        assert resumed["trip_data"]["stops"][1]["label"] == "Boston Custom Edit, MA"
+
+        rst_resp = client.post(f"/api/jobs/{job_id}/reset")
+        assert rst_resp.status_code == 200
+        assert rst_resp.json()["trip_data"]["stops"][1]["label"] != "Boston Custom Edit, MA"
+
+        # Start Fresh dismisses the resume banner cleanly
+        assert client.post("/api/state/clear-resume").status_code == 200
+        assert client.get("/api/state").json()["resumable_job"] is None
+    finally:
+        job_manager._jobs.clear()
+        job_manager._jobs.update(old_jobs)
+        job_manager.jobs_root = old_root
+
+
 def test_live_preview_endpoints(tmp_path: Path) -> None:
     old_root = job_manager.jobs_root
     job_manager.jobs_root = tmp_path / "jobs"

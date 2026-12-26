@@ -40,7 +40,9 @@ from core.clustering import (
 )
 from core.config import Config, DEFAULT_HOME_BASES, HomeBase, IS_FROZEN, PROJECT_ROOT, RENDERER_DIR
 from core.models import haversine_km, parse_iso_timestamp
-from core.providers.immich import ImmichClient, normalize_immich_url
+from core.providers.demo import DemoProvider
+from core.providers.immich import ImmichClient, ImmichProvider, normalize_immich_url
+from core.providers.local_folder import LocalFolderProvider
 from core.render_video import (
     detect_best_hardware_encoder,
     render_video,
@@ -411,6 +413,154 @@ def search_cities(q: str = Query(..., min_length=2)) -> Dict[str, Any]:
     return {"cities": search_cities_offline(q, limit=8)}
 
 
+# ---------- Persistent UI Settings & Session Resume ----------
+_SECRET_FORM_KEYS = {"password", "immich_password", "api_key", "immich_apikey", "bearer_token", "token"}
+
+
+def _ui_state_path() -> Path:
+    return job_manager.jobs_root.parent / "ui_state.json"
+
+
+def _read_ui_state() -> Dict[str, Any]:
+    p = _ui_state_path()
+    if not p.exists():
+        return {"form": {}, "last_job_id": None, "dismissed_job_id": None}
+    try:
+        raw = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return {"form": {}, "last_job_id": None, "dismissed_job_id": None}
+        return {
+            "form": dict(raw.get("form") or {}),
+            "last_job_id": raw.get("last_job_id"),
+            "dismissed_job_id": raw.get("dismissed_job_id"),
+        }
+    except Exception:
+        return {"form": {}, "last_job_id": None, "dismissed_job_id": None}
+
+
+def _write_ui_state(data: Dict[str, Any]) -> None:
+    try:
+        p = _ui_state_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        clean_form = {
+            k: v
+            for k, v in (data.get("form") or {}).items()
+            if k.lower() not in _SECRET_FORM_KEYS
+        }
+        payload = {
+            "form": clean_form,
+            "last_job_id": data.get("last_job_id"),
+            "dismissed_job_id": data.get("dismissed_job_id"),
+            "saved_at": time.time(),
+        }
+        tmp = p.parent / ".ui_state.json.tmp"
+        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        os.replace(tmp, p)
+    except Exception:
+        pass
+
+
+def _record_last_job(job_id: str) -> None:
+    st = _read_ui_state()
+    st["last_job_id"] = job_id
+    if st.get("dismissed_job_id") == job_id:
+        st["dismissed_job_id"] = None
+    _write_ui_state(st)
+
+
+def _ensure_job_provider(job: JobState) -> None:
+    """Lazily rebuild the photo provider for a job resumed from disk."""
+    if job.provider is not None or job.config is None:
+        return
+    cfg = job.config
+    try:
+        if cfg.source == "demo":
+            job.provider = DemoProvider(year=cfg.year)
+        elif cfg.source == "local" and cfg.local_folder and cfg.local_folder.is_dir():
+            job.provider = LocalFolderProvider(cfg.local_folder)
+        elif cfg.source == "immich":
+            # Re-bind if user has an active Immich session for the same server URL
+            target_url = normalize_immich_url(cfg.immich_url)
+            for sess in _SESSIONS.values():
+                if normalize_immich_url(sess.get("immich_url", "")) == target_url:
+                    cfg.immich_api_key = sess.get("api_key", "")
+                    cfg.immich_bearer_token = sess.get("bearer_token", "")
+                    job.provider = ImmichProvider(
+                        base_url=target_url,
+                        api_key=cfg.immich_api_key,
+                        bearer_token=cfg.immich_bearer_token,
+                        include_partners=cfg.include_partners,
+                        cache_path=cfg.data_dir / "immich_meta_cache.json",
+                    )
+                    break
+    except Exception:
+        pass
+
+
+class UiStateRequest(BaseModel):
+    form: Dict[str, Any] = Field(default_factory=dict)
+    last_job_id: Optional[str] = None
+
+
+@app.get("/api/state")
+def get_saved_state() -> Dict[str, Any]:
+    st = _read_ui_state()
+    preferred = st.get("last_job_id")
+    dismissed = st.get("dismissed_job_id")
+    job = job_manager.get_latest_resumable_job(preferred_job_id=preferred)
+    resumable: Optional[Dict[str, Any]] = None
+    if job and job.job_id != dismissed and job.trip_data:
+        td = job.trip_data
+        resumable = {
+            "job_id": job.job_id,
+            "title": td.get("title") or (job.config.title_text if job.config else "Travel Recap"),
+            "year": td.get("year") or (job.config.year if job.config else 2026),
+            "source": job.config.source if job.config else "local",
+            "stop_count": len(td.get("stops") or []),
+            "status": job.status,
+            "has_video": bool(job.output_path and job.output_path.exists()),
+            "video_name": job.output_path.name if job.output_path else None,
+            "exported_path": str(job.exported_path) if job.exported_path else None,
+            "updated_at": job.updated_at,
+        }
+    return {"form": st.get("form") or {}, "resumable_job": resumable}
+
+
+@app.put("/api/state")
+def save_ui_state(req: UiStateRequest) -> Dict[str, Any]:
+    st = _read_ui_state()
+    st["form"] = req.form
+    if req.last_job_id is not None:
+        st["last_job_id"] = req.last_job_id
+    _write_ui_state(st)
+    return {"ok": True}
+
+
+@app.post("/api/state/clear-resume")
+def clear_resumable_state() -> Dict[str, Any]:
+    st = _read_ui_state()
+    job = job_manager.get_latest_resumable_job(preferred_job_id=st.get("last_job_id"))
+    st["dismissed_job_id"] = job.job_id if job else st.get("last_job_id")
+    st["last_job_id"] = None
+    _write_ui_state(st)
+    return {"ok": True}
+
+
+@app.get("/api/jobs/{job_id}/resume")
+def resume_job(job_id: str) -> Dict[str, Any]:
+    job = job_manager.get_job(job_id)
+    if not job or not job.trip_data or not job.config:
+        raise HTTPException(status_code=404, detail="Saved session not found.")
+    _ensure_job_provider(job)
+    _record_last_job(job.job_id)
+    return {
+        "job_id": job.job_id,
+        "job": job.to_public_dict(),
+        "trip_data": job.trip_data,
+        "config": job_manager._serialize_config(job.config),
+    }
+
+
 @app.post("/api/auth/immich")
 def auth_immich(req: ImmichAuthRequest) -> Dict[str, Any]:
     try:
@@ -579,6 +729,8 @@ def _execute_scan_job(job: JobState) -> Dict[str, Any]:
     job.trip_data = trip_data
     job.original_trip_data = copy.deepcopy(trip_data)
     job_manager.update(job.job_id, status="ready", stage="ready", message="Itinerary ready", progress=1.0)
+    job_manager.save_job(job)
+    _record_last_job(job.job_id)
     return trip_data
 
 
@@ -671,6 +823,7 @@ def _export_stop_hero(job: JobState, stop: Dict[str, Any], asset_id: str) -> str
     filename = f"pick_{safe_uid}_{safe_aid}.jpg"
     dest = job.config.photos_dir / filename
     if not dest.exists():
+        _ensure_job_provider(job)
         if job.provider is not None:
             job.provider.export_thumbnail(asset_id, dest, max_dim=1280)
         else:
@@ -678,7 +831,7 @@ def _export_stop_hero(job: JobState, stop: Dict[str, Any], asset_id: str) -> str
             if cand.exists():
                 shutil.copy2(cand, dest)
             else:
-                raise HTTPException(status_code=400, detail="Photo provider unavailable for this job.")
+                raise HTTPException(status_code=400, detail="Photo provider unavailable — reconnect Immich or upload a custom photo.")
     return f"assets/photos/{filename}"
 
 
@@ -823,6 +976,9 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
     enrich_road_routes(updated, cfg)
     cfg.trip_data_path.write_text(json.dumps(updated, indent=2), encoding="utf-8")
     job.trip_data = updated
+    job.updated_at = time.time()
+    job_manager.save_job(job)
+    _record_last_job(job.job_id)
     return {"job_id": job_id, "trip_data": updated}
 
 
@@ -834,6 +990,8 @@ def reset_itinerary(job_id: str) -> Dict[str, Any]:
     restored = copy.deepcopy(job.original_trip_data)
     job.config.trip_data_path.write_text(json.dumps(restored, indent=2), encoding="utf-8")
     job.trip_data = restored
+    job.updated_at = time.time()
+    job_manager.save_job(job)
     return {"job_id": job_id, "trip_data": restored}
 
 
@@ -866,6 +1024,8 @@ def get_stop_candidates(job_id: str, stop_index: int) -> Dict[str, Any]:
     cands_dir.mkdir(parents=True, exist_ok=True)
 
     missing = [aid for aid in cand_ids if not (cands_dir / f"{aid}.jpg").exists()]
+    if missing:
+        _ensure_job_provider(job)
     if missing and job.provider is not None:
         def _dl(aid: str) -> None:
             try:
@@ -961,6 +1121,8 @@ def set_stop_photo(job_id: str, stop_index: int, req: StopPhotoRequest) -> Dict[
         raise HTTPException(status_code=400, detail="Provide asset_id, upload_base64, or skip_photo=true.")
 
     job.config.trip_data_path.write_text(json.dumps(job.trip_data, indent=2), encoding="utf-8")
+    job.updated_at = time.time()
+    job_manager.save_job(job)
     return {"ok": True, "stop": stop, "trip_data": job.trip_data}
 
 
@@ -1065,6 +1227,8 @@ def start_render(job_id: str, req: RenderRequest) -> Dict[str, Any]:
             else "Video ready!"
         )
         job_manager.update(j.job_id, status="done", stage="done", message=done_msg, progress=1.0)
+        job_manager.save_job(j)
+        _record_last_job(j.job_id)
 
     job_manager.submit_render(job_id, _do_render)
     return {"ok": True, "job": job.to_public_dict()}

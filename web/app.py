@@ -168,8 +168,9 @@ class RenderRequest(BaseModel):
     basemap: str = Field("sentinel", pattern="^(sentinel|esri)$")
     show_photos: bool = True
     resolution: str = Field("1080x1920", pattern=r"^\d+x\d+$")
-    fps: int = Field(30, ge=24, le=60)
-    duration_sec: float = Field(40.0, ge=12.0, le=180.0)
+    fps: int = Field(30, ge=10, le=60)
+    duration_sec: float = Field(40.0, ge=10.0, le=180.0)
+    draft: bool = False
     output_dir: Optional[str] = None
     use_nvenc: Optional[bool] = None
     use_gpu_webgl: Optional[bool] = None
@@ -178,10 +179,12 @@ class RenderRequest(BaseModel):
 # ---------- FastAPI App ----------
 app = FastAPI(title="Travel Recap", version=__version__)
 
-# Expose bundled fonts so Web/Desktop UI shares the exact Playfair/DM Sans typography
+# Expose bundled fonts & MapLibre 3D globe renderer for Live Interactive Preview
 fonts_dir = RENDERER_DIR / "vendor"
 if fonts_dir.exists():
     app.mount("/vendor", StaticFiles(directory=str(fonts_dir)), name="vendor")
+if RENDERER_DIR.exists():
+    app.mount("/renderer", StaticFiles(directory=str(RENDERER_DIR), html=True), name="renderer")
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -799,11 +802,22 @@ def start_render(job_id: str, req: RenderRequest) -> Dict[str, Any]:
 
     cfg = job.config
     w_str, h_str = req.resolution.split("x", 1)
-    cfg.output_width = int(w_str)
-    cfg.output_height = int(h_str)
-    cfg.fps = req.fps
-    cfg.duration_sec = req.duration_sec
-    cfg.outro_sec = min(11.0, max(6.0, round(req.duration_sec * 0.30, 1)))
+    req_w, req_h = int(w_str), int(h_str)
+    is_draft = bool(req.draft)
+    if is_draft:
+        # Fast Draft MP4: compact 360p resolution @ 12 fps, <= 24s (~240-288 frames = single pass, ~25-45s)
+        cfg.output_width, cfg.output_height = (360, 640) if req_h > req_w else (640, 360)
+        cfg.fps = 12
+        cfg.duration_sec = min(req.duration_sec, 24.0)
+        cfg.intro_sec = 1.6
+        cfg.outro_sec = min(6.0, max(4.5, round(cfg.duration_sec * 0.27, 1)))
+    else:
+        cfg.output_width = req_w
+        cfg.output_height = req_h
+        cfg.fps = req.fps
+        cfg.duration_sec = req.duration_sec
+        cfg.intro_sec = 2.5
+        cfg.outro_sec = min(11.0, max(6.0, round(req.duration_sec * 0.30, 1)))
     cfg.theme = req.theme
     cfg.units = req.units
     cfg.basemap = req.basemap
@@ -819,15 +833,26 @@ def start_render(job_id: str, req: RenderRequest) -> Dict[str, Any]:
     job.trip_data["show_photos"] = cfg.show_photos
     cfg.trip_data_path.write_text(json.dumps(job.trip_data, indent=2), encoding="utf-8")
 
-    export_dir = Path(req.output_dir).expanduser().resolve() if req.output_dir else None
+    # Save drafts as *-draft.mp4 without overwriting the user's final export folder automatically
+    draft_output_path = (
+        cfg.output_dir / f"{cfg.output_video_path.stem}-draft.mp4"
+        if is_draft
+        else None
+    )
+    export_dir = (
+        Path(req.output_dir).expanduser().resolve()
+        if (req.output_dir and not is_draft)
+        else None
+    )
+    mode_label = f"Fast Draft ({cfg.resolution_str} · {cfg.fps} fps)" if is_draft else f"Full Video ({cfg.resolution_str} · {cfg.fps} fps)"
 
     def _do_render(j: JobState) -> None:
         assert j.config is not None
-        job_manager.update(j.job_id, status="rendering", stage="render", message="Starting 3D globe renderer...", progress=0.04)
+        job_manager.update(j.job_id, status="rendering", stage="render", message=f"Starting {mode_label}...", progress=0.04)
 
         def _on_info(webgl_name: str, enc_name: str) -> None:
             short_gl = webgl_name if len(webgl_name) <= 68 else (webgl_name[:65] + "...")
-            j.renderer_summary = f"WebGL: {short_gl} · Encoder: {enc_name}"
+            j.renderer_summary = f"{mode_label} · WebGL: {short_gl} · Encoder: {enc_name}"
             if not j.cancel_event.is_set():
                 job_manager.update(j.job_id, message=f"Pre-warming map tiles ({enc_name})...")
 
@@ -839,7 +864,7 @@ def start_render(job_id: str, req: RenderRequest) -> Dict[str, Any]:
                 j.job_id,
                 status="rendering",
                 stage="render",
-                message=f"Rendering frames ({done:,} / {total:,})...",
+                message=f"Rendering {mode_label} ({done:,} / {total:,} frames)...",
                 progress=pct,
             )
 
@@ -847,12 +872,14 @@ def start_render(job_id: str, req: RenderRequest) -> Dict[str, Any]:
         render_workers = 1 if (j.config.use_nvenc or j.config.use_gpu_webgl or IS_FROZEN) else 0
         mp4 = render_video(
             config=j.config,
+            output_path=draft_output_path,
             workers=render_workers,
             progress_cb=_on_frame,
             cancel_event=j.cancel_event,
             on_renderer_info=_on_info,
         )
         j.output_path = mp4
+        j.exported_path = None
 
         if export_dir is not None:
             export_dir.mkdir(parents=True, exist_ok=True)
@@ -860,7 +887,12 @@ def start_render(job_id: str, req: RenderRequest) -> Dict[str, Any]:
             shutil.copy2(mp4, dest)
             j.exported_path = dest
 
-        job_manager.update(j.job_id, status="done", stage="done", message="Video ready!", progress=1.0)
+        done_msg = (
+            f"Fast Draft ready ({cfg.resolution_str} · {cfg.fps} fps) — click Generate Full HD Video when ready!"
+            if is_draft
+            else "Video ready!"
+        )
+        job_manager.update(j.job_id, status="done", stage="done", message=done_msg, progress=1.0)
 
     job_manager.submit_render(job_id, _do_render)
     return {"ok": True, "job": job.to_public_dict()}
@@ -905,6 +937,14 @@ async def stream_job_events(job_id: str, mode: str = Query("render")) -> Streami
             await asyncio.sleep(0.35)
 
     return StreamingResponse(_gen(), media_type="text/event-stream")
+
+
+@app.get("/api/jobs/{job_id}/trip-data.json")
+def get_job_trip_data_json(job_id: str) -> Dict[str, Any]:
+    job = job_manager.get_job(job_id)
+    if not job or not job.trip_data:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job.trip_data
 
 
 @app.get("/api/jobs/{job_id}/photos/{filename}")

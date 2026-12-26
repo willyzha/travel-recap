@@ -231,6 +231,26 @@
       position: absolute; top: 6px; right: 6px; background: var(--accent); color: #111318;
       font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 999px;
     }
+
+    /* Live Interactive Preview Modal */
+    .modal.modal-preview { max-width: 960px; width: 96vw; max-height: 94vh; }
+    .preview-stage-wrap {
+      display: flex; justify-content: center; align-items: center;
+      background: #06080c; border-radius: 12px; padding: 12px; border: 1px solid var(--border);
+    }
+    .preview-iframe {
+      border: none; border-radius: 8px; background: #04070e; display: block;
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+    }
+    .preview-iframe.portrait { width: min(370px, 82vw); height: min(658px, 64vh); aspect-ratio: 9 / 16; }
+    .preview-iframe.landscape { width: min(860px, 88vw); height: min(484px, 58vh); aspect-ratio: 16 / 9; }
+    .preview-transport {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      margin-top: 12px; padding: 10px 14px; background: var(--surface-2);
+      border: 1px solid var(--border); border-radius: 10px;
+    }
+    .preview-transport input[type="range"] { flex: 1; min-width: 140px; padding: 0; accent-color: var(--accent); cursor: pointer; background: transparent; border: none; }
+    .preview-readout { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 84px; text-align: right; }
   </style>
 </head>
 <body>
@@ -519,7 +539,9 @@
         </table>
       </div>
       <div class="actions">
-        <button class="btn" id="btn-render" type="button">Generate Video →</button>
+        <button class="btn btn-ghost" id="btn-live-preview" type="button">▶ Live Preview (Instant)</button>
+        <button class="btn btn-ghost" id="btn-render-draft" type="button">⚡ Fast Draft MP4 (~30s)</button>
+        <button class="btn" id="btn-render" type="button">Generate Full HD Video →</button>
         <span class="status-line" id="edit-status" style="margin-top: 0;"></span>
       </div>
     </section>
@@ -527,7 +549,7 @@
     <!-- STEP 3: Render Progress & Download -->
     <section class="panel hidden" id="step-3">
       <div class="panel-head">
-        <h2>3. Render & Export</h2>
+        <h2 id="step-3-title">3. Render & Export</h2>
         <button class="btn btn-danger btn-sm hidden" id="btn-cancel-render" type="button">Cancel Render</button>
       </div>
       <div class="status-line" id="render-status" style="margin-top: 0;">Queued…</div>
@@ -537,6 +559,7 @@
         <video id="video-preview" controls playsinline></video>
         <div class="actions">
           <a class="btn btn-green" id="btn-download" download>Download MP4</a>
+          <button class="btn hidden" id="btn-upgrade-full" type="button">Generate Full HD Video →</button>
           <button class="btn btn-ghost hidden" id="btn-open-folder" type="button">Show in Folder</button>
           <button class="btn btn-ghost hidden" id="btn-upload-immich" type="button">Save Copy to My Immich</button>
         </div>
@@ -599,6 +622,37 @@
       <div class="modal-foot">
         <button class="btn btn-ghost btn-sm" type="button" id="btn-cancel-insert">Cancel</button>
         <button class="btn btn-sm" type="button" id="btn-confirm-insert">Insert Stop</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LIVE INTERACTIVE PREVIEW MODAL -->
+  <div class="modal-backdrop hidden" id="live-preview-modal">
+    <div class="modal modal-preview">
+      <div class="modal-head">
+        <div>
+          <h3 id="live-preview-title">Live Interactive Preview</h3>
+          <div class="hint" style="margin-top: 2px;">Real-time 3D globe preview — scrub anywhere to check stops, photos &amp; final summary before exporting.</div>
+        </div>
+        <button class="btn-icon" type="button" id="btn-close-preview">×</button>
+      </div>
+      <div class="modal-body">
+        <div class="preview-stage-wrap">
+          <iframe id="live-preview-iframe" class="preview-iframe portrait" title="Live 3D Globe Preview"></iframe>
+        </div>
+        <div class="preview-transport">
+          <button class="btn btn-ghost btn-sm" type="button" id="pv-play">Pause</button>
+          <button class="btn btn-ghost btn-sm" type="button" id="pv-restart">↺ Start</button>
+          <input type="range" id="pv-scrubber" min="0" max="1000" value="0" />
+          <span class="preview-readout" id="pv-readout">0.0s / 40.0s</span>
+          <button class="btn btn-ghost btn-sm" type="button" id="pv-speed">1×</button>
+          <button class="btn btn-ghost btn-sm" type="button" id="pv-summary">Summary</button>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost btn-sm" type="button" id="btn-preview-back">Back to Edit</button>
+        <button class="btn btn-ghost btn-sm" type="button" id="btn-preview-draft">⚡ Fast Draft MP4</button>
+        <button class="btn btn-sm" type="button" id="btn-preview-render">Generate Full HD Video →</button>
       </div>
     </div>
   </div>
@@ -1387,14 +1441,159 @@ document.getElementById("photo-upload-input").onchange = (e) => {
   reader.readAsDataURL(file);
 };
 
-// Step 2 -> Save edits & Start Render
-document.getElementById("btn-render").onclick = async () => {
-  const btn = document.getElementById("btn-render");
+// Live Interactive 3D Globe Preview Modal (instant ~1-2s preview, zero FFmpeg wait)
+let previewPollRaf = null;
+let previewSpeed = 1;
+
+function getPreviewApi() {
+  const iframe = document.getElementById("live-preview-iframe");
+  try {
+    return iframe && iframe.contentWindow && iframe.contentWindow.__PREVIEW_API__ ? iframe.contentWindow.__PREVIEW_API__ : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function stopPreviewPoll() {
+  if (previewPollRaf !== null) {
+    cancelAnimationFrame(previewPollRaf);
+    previewPollRaf = null;
+  }
+}
+
+function startPreviewPoll() {
+  stopPreviewPoll();
+  const scrubber = document.getElementById("pv-scrubber");
+  const readout = document.getElementById("pv-readout");
+  const playBtn = document.getElementById("pv-play");
+  function loop() {
+    const api = getPreviewApi();
+    if (api) {
+      const st = api.getState();
+      if (document.activeElement !== scrubber) {
+        scrubber.value = String(Math.round((st.simTime / Math.max(0.1, st.durationSec)) * 1000));
+      }
+      readout.textContent = `${st.simTime.toFixed(1)}s / ${st.durationSec.toFixed(1)}s`;
+      playBtn.textContent = st.playing ? "Pause" : "Play";
+    }
+    previewPollRaf = requestAnimationFrame(loop);
+  }
+  previewPollRaf = requestAnimationFrame(loop);
+}
+
+function closeLivePreview() {
+  stopPreviewPoll();
+  const iframe = document.getElementById("live-preview-iframe");
+  iframe.src = "about:blank";
+  document.getElementById("live-preview-modal").classList.add("hidden");
+}
+
+async function openLivePreview() {
+  const btn = document.getElementById("btn-live-preview");
   btn.disabled = true;
+  try {
+    await syncItinerary(collectStopEdits(), "Syncing edits for live preview…");
+  } catch (_) {
+    btn.disabled = false;
+    return;
+  }
+  btn.disabled = false;
+
+  const resStr = document.getElementById("resolution").value || "1080x1920";
+  const [rw, rh] = resStr.split("x").map((n) => parseInt(n, 10));
+  const isPortrait = rh > rw;
+  const dur = Math.max(12, Math.min(180, parseFloat(document.getElementById("duration").value) || 40));
+  const outro = Math.min(11.0, Math.max(6.0, Math.round(dur * 0.30 * 10) / 10));
+  const theme = document.getElementById("theme").value;
+  const units = document.getElementById("units").value;
+  const basemap = document.getElementById("basemap").value;
+  const showPhotos = document.getElementById("show-photos").value === "true";
+
+  const iframe = document.getElementById("live-preview-iframe");
+  iframe.className = "preview-iframe " + (isPortrait ? "portrait" : "landscape");
+  const qs = new URLSearchParams({
+    embed: "1",
+    duration: dur.toFixed(2),
+    intro: "2.50",
+    outro: outro.toFixed(2),
+    theme,
+    units,
+    basemap,
+    showPhotos: showPhotos ? "1" : "0",
+    data: `/api/jobs/${state.jobId}/trip-data.json?v=${Date.now()}`,
+    photosBase: `/api/jobs/${state.jobId}/photos`,
+    v: String(state.thumbCacheBust),
+  });
+  previewSpeed = 1;
+  document.getElementById("pv-speed").textContent = "1×";
+  document.getElementById("pv-scrubber").value = "0";
+  document.getElementById("pv-readout").textContent = `0.0s / ${dur.toFixed(1)}s`;
+  document.getElementById("live-preview-title").textContent =
+    `Live Interactive Preview (${isPortrait ? "9:16 Vertical" : "16:9 Horizontal"})`;
+  iframe.src = `/renderer/index.html?${qs.toString()}`;
+  document.getElementById("live-preview-modal").classList.remove("hidden");
+  startPreviewPoll();
+}
+
+document.getElementById("btn-live-preview").onclick = openLivePreview;
+document.getElementById("btn-close-preview").onclick = closeLivePreview;
+document.getElementById("btn-preview-back").onclick = closeLivePreview;
+document.getElementById("pv-play").onclick = () => {
+  const api = getPreviewApi();
+  if (api) api.setPlaying(!api.getState().playing);
+};
+document.getElementById("pv-restart").onclick = () => {
+  const api = getPreviewApi();
+  if (api) { api.seek(0); api.setPlaying(true); }
+};
+document.getElementById("pv-speed").onclick = () => {
+  previewSpeed = previewSpeed === 1 ? 2 : (previewSpeed === 2 ? 0.5 : 1);
+  document.getElementById("pv-speed").textContent = `${previewSpeed}×`;
+  const api = getPreviewApi();
+  if (api) api.setSpeed(previewSpeed);
+};
+document.getElementById("pv-summary").onclick = () => {
+  const api = getPreviewApi();
+  if (api) { api.seek(api.getState().outroStart + 1.2); api.setPlaying(true); }
+};
+document.getElementById("pv-scrubber").oninput = (e) => {
+  const api = getPreviewApi();
+  if (api) {
+    const st = api.getState();
+    api.seek((parseFloat(e.target.value) / 1000) * st.durationSec);
+  }
+};
+document.getElementById("btn-preview-draft").onclick = () => {
+  closeLivePreview();
+  startVideoRender({ draft: true });
+};
+document.getElementById("btn-preview-render").onclick = () => {
+  closeLivePreview();
+  startVideoRender({ draft: false });
+};
+
+// Step 2 -> Save edits & Start Render (supports Fast Draft MP4 or Full HD Video)
+async function startVideoRender({ draft = false } = {}) {
+  const btnFull = document.getElementById("btn-render");
+  const btnDraft = document.getElementById("btn-render-draft");
+  const btnLive = document.getElementById("btn-live-preview");
+  const btnUpgrade = document.getElementById("btn-upgrade-full");
+  btnFull.disabled = true;
+  btnDraft.disabled = true;
+  btnLive.disabled = true;
+  btnUpgrade.disabled = true;
+
+  const unlockButtons = () => {
+    btnFull.disabled = false;
+    btnDraft.disabled = false;
+    btnLive.disabled = false;
+    btnUpgrade.disabled = false;
+  };
+
   try {
     await syncItinerary(collectStopEdits(), "Saving final edits…");
   } catch (_) {
-    btn.disabled = false;
+    unlockButtons();
     return;
   }
 
@@ -1409,29 +1608,35 @@ document.getElementById("btn-render").onclick = async () => {
       resolution: document.getElementById("resolution").value,
       fps: parseInt(document.getElementById("fps").value, 10) || 30,
       duration_sec: parseFloat(document.getElementById("duration").value),
+      draft: Boolean(draft),
       output_dir: state.desktopMode ? (document.getElementById("output-dir").value.trim() || null) : null,
       use_nvenc: state.nvencAvailable ? document.getElementById("use-nvenc").checked : false,
       use_gpu_webgl: document.getElementById("use-gpu-webgl").checked,
     }),
   });
   if (!renderRes.ok) {
-    btn.disabled = false;
+    unlockButtons();
     return;
   }
 
   document.getElementById("step-3").classList.remove("hidden");
+  document.getElementById("step-3-title").textContent = draft ? "3. Fast Draft Preview" : "3. Render & Export";
   document.getElementById("result-area").classList.add("hidden");
+  document.getElementById("btn-open-folder").classList.add("hidden");
+  document.getElementById("btn-upload-immich").classList.add("hidden");
+  document.getElementById("export-status").textContent = "";
   const cancelBtn = document.getElementById("btn-cancel-render");
   cancelBtn.classList.remove("hidden");
   cancelBtn.disabled = false;
   cancelBtn.textContent = "Cancel Render";
   const statusEl = document.getElementById("render-status");
   statusEl.className = "status-line";
-  statusEl.textContent = "Queued…";
+  statusEl.textContent = draft ? "Starting Fast Draft MP4…" : "Queued…";
   const infoEl = document.getElementById("renderer-info");
   infoEl.classList.add("hidden");
   infoEl.textContent = "";
   document.getElementById("progress-fill").style.width = "2%";
+  document.getElementById("step-3").scrollIntoView({ behavior: "smooth", block: "nearest" });
 
   const ev = new EventSource(`/api/jobs/${state.jobId}/events`);
   ev.onmessage = (e) => {
@@ -1444,38 +1649,46 @@ document.getElementById("btn-render").onclick = async () => {
     document.getElementById("progress-fill").style.width = `${Math.round((j.progress || 0) * 100)}%`;
     if (j.status === "done") {
       ev.close();
-      btn.disabled = false;
+      unlockButtons();
       cancelBtn.classList.add("hidden");
       statusEl.className = "status-line ok";
       state.exportedPath = j.exported_path;
       document.getElementById("result-area").classList.remove("hidden");
-      document.getElementById("video-preview").src = `/api/jobs/${state.jobId}/preview`;
+      document.getElementById("video-preview").src = `/api/jobs/${state.jobId}/preview?v=${Date.now()}`;
       const dl = document.getElementById("btn-download");
       dl.href = `/api/jobs/${state.jobId}/download`;
-      dl.download = j.video_name || "travel-recap.mp4";
-      if (state.desktopMode && j.exported_path) {
+      dl.download = j.video_name || (draft ? "travel-recap-draft.mp4" : "travel-recap.mp4");
+      dl.textContent = draft ? "Download Draft MP4" : "Download MP4";
+      btnUpgrade.classList.toggle("hidden", !draft);
+      if (!draft && state.desktopMode && j.exported_path) {
         document.getElementById("btn-open-folder").classList.remove("hidden");
         document.getElementById("export-status").className = "status-line ok";
         document.getElementById("export-status").textContent = `Saved to ${j.exported_path}`;
       }
-      if (state.source === "immich" && state.sessionId) {
+      if (!draft && state.source === "immich" && state.sessionId) {
         document.getElementById("btn-upload-immich").classList.remove("hidden");
       }
     } else if (j.status === "cancelled") {
       ev.close();
-      btn.disabled = false;
+      unlockButtons();
       cancelBtn.classList.add("hidden");
       statusEl.className = "status-line";
       statusEl.textContent = "Render cancelled.";
       document.getElementById("progress-fill").style.width = "0%";
     } else if (j.status === "error") {
       ev.close();
-      btn.disabled = false;
+      unlockButtons();
       cancelBtn.classList.add("hidden");
       statusEl.className = "status-line err";
+      statusEl.textContent = j.error || "Render failed.";
     }
   };
-};
+  ev.onerror = () => { ev.close(); unlockButtons(); cancelBtn.classList.add("hidden"); };
+}
+
+document.getElementById("btn-render").onclick = () => startVideoRender({ draft: false });
+document.getElementById("btn-render-draft").onclick = () => startVideoRender({ draft: true });
+document.getElementById("btn-upgrade-full").onclick = () => startVideoRender({ draft: false });
 
 document.getElementById("btn-cancel-render").onclick = async () => {
   if (!state.jobId) return;

@@ -17,6 +17,10 @@
   const THEME = (params.get("theme") || "editorial").toLowerCase() === "apple" ? "apple" : "editorial";
   const URL_UNITS = (params.get("units") || "").toLowerCase();
   const BASEMAP = (params.get("basemap") || "sentinel").toLowerCase() === "esri" ? "esri" : "sentinel";
+  const PHOTOS_BASE = (params.get("photosBase") || "").replace(/\/+$/, "");
+  const CACHE_BUST = params.get("v") || "";
+  const SHOW_PHOTOS_PARAM = (params.get("showPhotos") || "").toLowerCase();
+  const EMBED_MODE = params.get("embed") === "1";
   const IS_EDITORIAL = THEME === "editorial";
   const KM_TO_MILES = 0.621371192;
 
@@ -539,7 +543,13 @@
       document.fonts ? document.fonts.ready : Promise.resolve(),
       ...stops.map((stop) => {
         if (!stop.hero_photo_path) return Promise.resolve();
-        const url = stop.hero_photo_path.startsWith("/") ? stop.hero_photo_path : `/${stop.hero_photo_path}`;
+        let url;
+        if (PHOTOS_BASE) {
+          const fname = stop.hero_photo_path.split("/").pop();
+          url = `${PHOTOS_BASE}/${encodeURIComponent(fname)}` + (CACHE_BUST ? `?v=${encodeURIComponent(CACHE_BUST)}` : "");
+        } else {
+          url = stop.hero_photo_path.startsWith("/") ? stop.hero_photo_path : `/${stop.hero_photo_path}`;
+        }
         return new Promise((resolve) => {
           const img = new Image();
           img.onload = () => {
@@ -552,7 +562,8 @@
       }),
     ]);
 
-    const mapOnlyMode = tripData.show_photos === false || (stops.length > 0 && preloadedImages.size === 0);
+    const forceNoPhotos = SHOW_PHOTOS_PARAM === "0" || SHOW_PHOTOS_PARAM === "false";
+    const mapOnlyMode = forceNoPhotos || tripData.show_photos === false || (stops.length > 0 && preloadedImages.size === 0);
     const timeline = buildTimeline(stops, INTRO_SEC, DURATION_SEC, OUTRO_SEC, preloadedImages, mapOnlyMode);
     const homeStop = stops.find((s) => s.is_home_base) || stops[0] || null;
     const startCenter = homeStop ? [homeStop.lon, homeStop.lat] : [-122.206, 47.6769];
@@ -1548,32 +1559,60 @@
       const btnPlay = document.getElementById("btn-play");
       const scrubber = document.getElementById("scrubber");
       const readout = document.getElementById("time-readout");
-      controls.classList.remove("hidden");
+      if (!EMBED_MODE) {
+        controls.classList.remove("hidden");
+      }
 
       let playing = true;
+      let speedMult = 1.0;
       let simTime = 0;
       let lastTs = performance.now();
 
+      function syncScrubberUI() {
+        scrubber.value = String(Math.round((simTime / DURATION_SEC) * 1000));
+        readout.textContent = `${simTime.toFixed(1)}s / ${DURATION_SEC.toFixed(1)}s`;
+      }
+
+      window.__PREVIEW_API__ = {
+        getState: () => ({
+          playing,
+          speedMult,
+          simTime,
+          durationSec: DURATION_SEC,
+          introSec: INTRO_SEC,
+          outroStart: Math.max(0, DURATION_SEC - OUTRO_SEC),
+        }),
+        setPlaying: (v) => {
+          playing = Boolean(v);
+          btnPlay.textContent = playing ? "Pause" : "Play";
+          lastTs = performance.now();
+        },
+        setSpeed: (m) => {
+          speedMult = Math.max(0.25, Math.min(4.0, Number(m) || 1.0));
+        },
+        seek: (tSec) => {
+          simTime = clamp(Number(tSec) || 0, 0, Math.max(0.01, DURATION_SEC - 0.02));
+          applyTime(simTime);
+          syncScrubberUI();
+          lastTs = performance.now();
+        },
+      };
+
       btnPlay.addEventListener("click", () => {
-        playing = !playing;
-        btnPlay.textContent = playing ? "Pause" : "Play";
-        lastTs = performance.now();
+        window.__PREVIEW_API__.setPlaying(!playing);
       });
 
       scrubber.addEventListener("input", () => {
-        simTime = (parseFloat(scrubber.value) / 1000) * DURATION_SEC;
-        applyTime(simTime);
-        readout.textContent = `${simTime.toFixed(1)}s / ${DURATION_SEC.toFixed(1)}s`;
+        window.__PREVIEW_API__.seek((parseFloat(scrubber.value) / 1000) * DURATION_SEC);
       });
 
       function tick(now) {
-        const dt = (now - lastTs) / 1000;
+        const dt = Math.min(0.15, (now - lastTs) / 1000);
         lastTs = now;
         if (playing) {
-          simTime = (simTime + dt) % DURATION_SEC;
+          simTime = (simTime + dt * speedMult) % DURATION_SEC;
           applyTime(simTime);
-          scrubber.value = String(Math.round((simTime / DURATION_SEC) * 1000));
-          readout.textContent = `${simTime.toFixed(1)}s / ${DURATION_SEC.toFixed(1)}s`;
+          syncScrubberUI();
         }
         requestAnimationFrame(tick);
       }

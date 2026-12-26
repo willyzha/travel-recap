@@ -281,3 +281,29 @@ def test_basemap_config_and_render_request_validation() -> None:
     assert Config().basemap == "sentinel"
     assert RenderRequest().basemap == "sentinel"
     assert RenderRequest(basemap="esri").basemap == "esri"
+    assert RenderRequest(draft=True).draft is True
+
+
+def test_live_preview_endpoints(tmp_path: Path) -> None:
+    old_root = job_manager.jobs_root
+    job_manager.jobs_root = tmp_path / "jobs"
+    job_manager.jobs_root.mkdir(parents=True, exist_ok=True)
+    try:
+        client = TestClient(app)
+        # Renderer HTML & JS are served directly for live interactive preview modal
+        r_html = client.get("/renderer/index.html")
+        assert r_html.status_code == 200
+        assert "maplibre-gl.js" in r_html.text
+
+        scan_resp = client.post(
+            "/api/scan",
+            json={"source": "demo", "year": 2026, "show_photos": True, "units": "km"},
+        )
+        assert scan_resp.status_code == 200
+        job_id = scan_resp.json()["job_id"]
+
+        td_resp = client.get(f"/api/jobs/{job_id}/trip-data.json")
+        assert td_resp.status_code == 200
+        assert len(td_resp.json()["stops"]) >= 4
+    finally:
+        job_manager.jobs_root = old_root

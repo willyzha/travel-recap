@@ -15,24 +15,26 @@ TS_SOCK="/work/.tsp.sock"
 if [[ -f ".env" ]]; then
   YEAR="$(grep -E '^YEAR=' .env | tail -n1 | cut -d= -f2- || echo 2026)"
   OUTPUT_RESOLUTION="$(grep -E '^OUTPUT_RESOLUTION=' .env | tail -n1 | cut -d= -f2- || echo 1080x1920)"
-  FPS="$(grep -E '^FPS=' .env | tail -n1 | cut -d= -f2- || echo 60)"
+  FPS="$(grep -E '^FPS=' .env | tail -n1 | cut -d= -f2- || echo 30)"
   DURATION_SEC="$(grep -E '^DURATION_SEC=' .env | tail -n1 | cut -d= -f2- || echo 40)"
   INTRO_SEC="$(grep -E '^INTRO_SEC=' .env | tail -n1 | cut -d= -f2- || echo 2.5)"
-  OUTRO_SEC="$(grep -E '^OUTRO_SEC=' .env | tail -n1 | cut -d= -f2- || echo 4.0)"
+  OUTRO_SEC="$(grep -E '^OUTRO_SEC=' .env | tail -n1 | cut -d= -f2- || echo 11.0)"
   SHOW_PHOTOS="$(grep -E '^SHOW_PHOTOS=' .env | tail -n1 | cut -d= -f2- || echo true)"
   THEME="$(grep -E '^THEME=' .env | tail -n1 | cut -d= -f2- || echo editorial)"
   UNITS="$(grep -E '^UNITS=' .env | tail -n1 | cut -d= -f2- || echo km)"
+  BASEMAP="$(grep -E '^BASEMAP=' .env | tail -n1 | cut -d= -f2- || echo sentinel)"
   AUDIO_PATH="$(grep -E '^AUDIO_PATH=' .env | tail -n1 | cut -d= -f2- || true)"
 else
   YEAR="2026"
   OUTPUT_RESOLUTION="1080x1920"
-  FPS="60"
+  FPS="30"
   DURATION_SEC="40"
   INTRO_SEC="2.5"
-  OUTRO_SEC="4.0"
+  OUTRO_SEC="11.0"
   SHOW_PHOTOS="true"
   THEME="editorial"
   UNITS="km"
+  BASEMAP="sentinel"
   AUDIO_PATH=""
 fi
 
@@ -45,6 +47,7 @@ while [[ $# -gt 0 ]]; do
     --duration) DURATION_SEC="$2"; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
     --theme) THEME="$2"; shift 2 ;;
     --units) UNITS="$2"; shift 2 ;;
+    --basemap) BASEMAP="$2"; shift 2 ;;
     --no-photos) SHOW_PHOTOS="false"; shift ;;
     *) EXTRA_ARGS+=("$1"); shift ;;
   esac
@@ -89,7 +92,7 @@ if [[ -n "$AUDIO_PATH" && -f "$AUDIO_PATH" ]]; then
 fi
 
 echo "[Remote GPU] Submitting NVENC render job via tsp on ${REMOTE_HOST}..."
-JOB_ID="$(ssh "$REMOTE_HOST" "TS_SOCKET=${TS_SOCK} tsp env PYTHONPATH=${REMOTE_DIR} USE_NVENC=true YEAR=${YEAR} OUTPUT_RESOLUTION=${OUTPUT_RESOLUTION} FPS=${FPS} DURATION_SEC=${DURATION_SEC} INTRO_SEC=${INTRO_SEC} OUTRO_SEC=${OUTRO_SEC} THEME=${THEME} UNITS=${UNITS} ${REMOTE_AUDIO_ENV} ${REMOTE_PYTHON} -m core.render_video --nvenc --workers 1 --theme ${THEME} --units ${UNITS} --output ${REMOTE_OUT} ${EXTRA_ARGS[*]:-}")"
+JOB_ID="$(ssh "$REMOTE_HOST" "TS_SOCKET=${TS_SOCK} tsp env PYTHONPATH=${REMOTE_DIR} USE_NVENC=true YEAR=${YEAR} OUTPUT_RESOLUTION=${OUTPUT_RESOLUTION} FPS=${FPS} DURATION_SEC=${DURATION_SEC} INTRO_SEC=${INTRO_SEC} OUTRO_SEC=${OUTRO_SEC} THEME=${THEME} UNITS=${UNITS} BASEMAP=${BASEMAP} ${REMOTE_AUDIO_ENV} ${REMOTE_PYTHON} -m core.render_video --nvenc --workers 1 --theme ${THEME} --units ${UNITS} --basemap ${BASEMAP} --output ${REMOTE_OUT} ${EXTRA_ARGS[*]:-}")"
 
 echo "[Remote GPU] Queued tsp job #${JOB_ID}. Streaming output..."
 ssh "$REMOTE_HOST" "TS_SOCKET=${TS_SOCK} tsp -c ${JOB_ID}"

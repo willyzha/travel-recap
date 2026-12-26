@@ -24,12 +24,12 @@
     <td align="center" width="64%">
       <strong>Horizontal (16:9 — Widescreen / TV / YouTube)</strong><br /><br />
       <img src="docs/demo.webp" alt="Travel Recap 16:9 horizontal animation preview" width="520" /><br />
-      <sub><a href="docs/sample-travel-recap.mp4">Download 30 fps Horizontal MP4 (5.9 MB)</a></sub>
+      <sub><a href="docs/sample-travel-recap.mp4">Download 30 fps Horizontal MP4 (8.0 MB)</a></sub>
     </td>
     <td align="center" width="36%">
       <strong>Vertical (9:16 — Reels / Stories / Phones)</strong><br /><br />
       <img src="docs/demo-vertical.webp" alt="Travel Recap 9:16 vertical animation preview" width="230" /><br />
-      <sub><a href="docs/sample-travel-recap-vertical.mp4">Download 30 fps Vertical MP4 (6.2 MB)</a></sub>
+      <sub><a href="docs/sample-travel-recap-vertical.mp4">Download 30 fps Vertical MP4 (7.8 MB)</a></sub>
     </td>
   </tr>
 </table>
@@ -67,6 +67,7 @@ Travel Recap walks you through three quick steps:
 > - **Trip Detail Preset:** Switch between **Major Trips** (default — focuses on flights & longer roadtrips), **Balanced** (includes weekend trips), or **Detailed** (includes day trips).
 > - **Secondary Home Base / Frequent Hub:** Split your time between two cities? Add your second city here so its suburbs stay grouped cleanly.
 > - **Photo Subject Filter:** Choose between any photo, scenic landscape-only photos, or photos with a specific person (Immich).
+> - **Satellite Imagery:** Defaults to uniform **Sentinel-2 Cloudless** imagery (no ocean mosaic seams or zoom shading shifts), with **ESRI World Imagery (Classic)** still selectable here.
 > - Every advanced option has its own **↺ Reset** button if you want to go back to defaults.
 
 ### 2. Review & Refine Your Stops
@@ -131,7 +132,7 @@ uv pip install --python .venv/bin/python -r requirements.txt
 ./run.sh --folder ~/Pictures/2026 --year 2026 --no-photos --theme apple --units mi --duration 35
 ```
 
-Common flags: `--source local|immich|demo`, `--year`, `--title`, `--theme editorial|apple`, `--units km|mi`, `--no-photos`, `--resolution 1080x1920|1920x1080`, `--fps 30|60`, `--duration`, `--itinerary <file.json>`, `--output <path>`.
+Common flags: `--source local|immich|demo`, `--year`, `--title`, `--theme editorial|apple`, `--units km|mi`, `--basemap sentinel|esri`, `--no-photos`, `--resolution 1080x1920|1920x1080`, `--fps 30|60`, `--duration`, `--itinerary <file.json>`, `--output <path>`.
 
 Run the test suite with `.venv/bin/pytest -v`.
 

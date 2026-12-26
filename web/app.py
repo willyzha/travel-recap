@@ -165,6 +165,7 @@ class StopPhotoRequest(BaseModel):
 class RenderRequest(BaseModel):
     theme: str = Field("editorial", pattern="^(editorial|apple)$")
     units: str = Field("km", pattern="^(km|mi)$")
+    basemap: str = Field("sentinel", pattern="^(sentinel|esri)$")
     show_photos: bool = True
     resolution: str = Field("1080x1920", pattern=r"^\d+x\d+$")
     fps: int = Field(30, ge=24, le=60)
@@ -805,6 +806,7 @@ def start_render(job_id: str, req: RenderRequest) -> Dict[str, Any]:
     cfg.outro_sec = min(11.0, max(6.0, round(req.duration_sec * 0.30, 1)))
     cfg.theme = req.theme
     cfg.units = req.units
+    cfg.basemap = req.basemap
     cfg.show_photos = req.show_photos
     if req.use_nvenc is not None:
         cfg.use_nvenc = req.use_nvenc

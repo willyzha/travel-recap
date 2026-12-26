@@ -436,6 +436,17 @@
                 <option value="60">60 fps (Ultra Smooth)</option>
               </select>
             </div>
+            <div>
+              <div class="label-row">
+                <label>Satellite Imagery</label>
+                <button class="field-reset" type="button" data-reset-for="basemap" title="Reset to Sentinel-2 Cloudless">↺ Reset</button>
+              </div>
+              <select id="basemap">
+                <option value="sentinel" selected>Sentinel-2 Cloudless (Default)</option>
+                <option value="esri">ESRI World Imagery (Classic)</option>
+              </select>
+              <div class="hint">Sentinel-2 keeps ocean & land tones uniform across zooms.</div>
+            </div>
           </div>
 
           <div class="grid-2" style="margin-top: 14px;">
@@ -745,6 +756,7 @@ function getAdvDefault(id) {
     case "people-mode": return "any";
     case "person-name": return "";
     case "fps": return "30";
+    case "basemap": return "sentinel";
     case "start-from-home": return true;
     case "skip-home-photos": return true;
     case "include-partners": return false;
@@ -832,7 +844,7 @@ document.getElementById("people-mode").onchange = (e) => {
   document.getElementById("person-name-wrap").classList.toggle("hidden", e.target.value !== "me");
   refreshAdvancedResetButtons();
 };
-["person-name", "fps", "start-from-home", "skip-home-photos", "include-partners", "use-gpu-webgl", "use-nvenc"].forEach((id) => {
+["person-name", "fps", "basemap", "start-from-home", "skip-home-photos", "include-partners", "use-gpu-webgl", "use-nvenc"].forEach((id) => {
   const el = document.getElementById(id);
   if (el) {
     el.addEventListener("input", refreshAdvancedResetButtons);
@@ -844,7 +856,7 @@ document.querySelectorAll(".field-reset[data-reset-for]").forEach((btn) => {
 });
 document.getElementById("btn-reset-all-adv").onclick = () => {
   [
-    "detail-preset", "people-mode", "person-name", "fps", "secondary-bases",
+    "detail-preset", "people-mode", "person-name", "fps", "basemap", "secondary-bases",
     "start-from-home", "skip-home-photos", "include-partners", "use-gpu-webgl", "use-nvenc",
   ].forEach(resetSingleAdvanced);
 };
@@ -976,6 +988,7 @@ document.getElementById("btn-scan").onclick = async () => {
       subtitle: document.getElementById("subtitle").value.trim(),
       theme: document.getElementById("theme").value,
       units: document.getElementById("units").value,
+      basemap: document.getElementById("basemap").value,
       show_photos: document.getElementById("show-photos").value === "true",
       people_mode: document.getElementById("people-mode").value,
       person_name: document.getElementById("person-name").value.trim() || null,
@@ -1384,6 +1397,7 @@ document.getElementById("btn-render").onclick = async () => {
     body: JSON.stringify({
       theme: document.getElementById("theme").value,
       units: document.getElementById("units").value,
+      basemap: document.getElementById("basemap").value,
       show_photos: document.getElementById("show-photos").value === "true",
       resolution: document.getElementById("resolution").value,
       fps: parseInt(document.getElementById("fps").value, 10) || 30,

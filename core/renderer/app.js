@@ -16,6 +16,7 @@
   const DATA_URL = params.get("data") || "/data/trip_data.json";
   const THEME = (params.get("theme") || "editorial").toLowerCase() === "apple" ? "apple" : "editorial";
   const URL_UNITS = (params.get("units") || "").toLowerCase();
+  const BASEMAP = (params.get("basemap") || "sentinel").toLowerCase() === "esri" ? "esri" : "sentinel";
   const IS_EDITORIAL = THEME === "editorial";
   const KM_TO_MILES = 0.621371192;
 
@@ -582,7 +583,15 @@
       return isPortrait ? 0.98 : 1.04;
     }
 
-    // Initialize MapLibre GL JS v5 with ESRI World Imagery satellite raster tiles
+    const satelliteTiles = BASEMAP === "sentinel"
+      ? ["https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg"]
+      : ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"];
+    const satelliteAttribution = BASEMAP === "sentinel"
+      ? "Sentinel-2 cloudless © EOX"
+      : "Imagery © Esri";
+    const satelliteMaxZoom = BASEMAP === "sentinel" ? 13 : 17;
+
+    // Initialize MapLibre GL JS v5 with satellite raster tiles
     const map = new maplibregl.Map({
       container: "map",
       center: startCenter,
@@ -599,12 +608,10 @@
         sources: {
           "esri-satellite": {
             type: "raster",
-            tiles: [
-              "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-            ],
+            tiles: satelliteTiles,
             tileSize: 256,
-            maxzoom: 17,
-            attribution: "Imagery © Esri",
+            maxzoom: satelliteMaxZoom,
+            attribution: satelliteAttribution,
           },
         },
         layers: [
@@ -634,7 +641,8 @@
       map.on("style.load", () => {
         map.setProjection({ type: "globe" });
         map.setSky({
-          "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 5, 1, 7, 0],
+          // Keep atmosphere blend constant across z0-z9 so sky haze never shifts brightness when zooming into stops
+          "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 9, 1, 11, 0],
         });
         resolve();
       });

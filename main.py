@@ -40,6 +40,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--duration", type=float, default=None, help="Override DURATION_SEC.")
     parser.add_argument("--units", choices=["km", "mi"], default=None, help="Distance display units ('km' or 'mi').")
     parser.add_argument("--theme", choices=["editorial", "apple"], default=None, help="Visual theme ('editorial' or 'apple').")
+    parser.add_argument("--basemap", choices=["sentinel", "esri"], default=None, help="Satellite imagery ('sentinel' or 'esri').")
     parser.add_argument("--no-photos", action="store_true", help="Exclude all photos and animate travelling locations only.")
     parser.add_argument("--auto-home", action="store_true", help="Auto-detect primary home base from photo density.")
     parser.add_argument("--lossless-frames", action="store_true", help="Pipe PNG frames to FFmpeg instead of JPEG.")
@@ -91,6 +92,8 @@ def main() -> int:
         config.units = args.units
     if args.theme is not None:
         config.theme = args.theme
+    if args.basemap is not None:
+        config.basemap = args.basemap
     if args.people_mode is not None:
         config.photo_people_mode = args.people_mode
     if args.auto_home:
@@ -145,6 +148,7 @@ def main() -> int:
             "--year", str(config.year),
             "--theme", config.theme,
             "--units", config.units,
+            "--basemap", config.basemap,
         ]
         if args.resolution:
             extra_args.extend(["--resolution", args.resolution])

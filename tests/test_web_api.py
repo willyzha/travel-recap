@@ -17,7 +17,7 @@ def test_web_capabilities_and_city_search() -> None:
     resp = client.get("/api/capabilities")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["version"] == "0.1.8"
+    assert body["version"] == "0.1.9"
     assert body["default_home_base"]["name"] == "New York City, NY"
 
     cities = client.get("/api/cities?q=Paris").json()["cities"]
@@ -272,3 +272,12 @@ def test_async_scan_start_and_itinerary_fetch(tmp_path: Path) -> None:
         assert len(itin.json()["trip_data"]["stops"]) >= 4
     finally:
         job_manager.jobs_root = old_root
+
+
+def test_basemap_config_and_render_request_validation() -> None:
+    from core.config import Config
+    from web.app import RenderRequest
+
+    assert Config().basemap == "sentinel"
+    assert RenderRequest().basemap == "sentinel"
+    assert RenderRequest(basemap="esri").basemap == "esri"

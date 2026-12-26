@@ -722,6 +722,7 @@ def render_video(
             "outro": f"{config.outro_sec:.3f}",
             "theme": config.theme,
             "units": config.units,
+            "basemap": config.basemap,
             "data": "/data/trip_data.json",
         }
     )
@@ -732,7 +733,7 @@ def render_video(
     print(
         f"[Stage 3] Rendering {total_frames} frames ({config.duration_sec:.1f}s @ {config.fps} fps, "
         f"{config.output_width}x{config.output_height}, theme={config.theme}, units={config.units}, "
-        f"gpu_webgl={gpu_webgl}, encoder={encoder_label}, workers={effective_workers})...",
+        f"basemap={config.basemap}, gpu_webgl={gpu_webgl}, encoder={encoder_label}, workers={effective_workers})...",
         flush=True,
     )
 
@@ -975,6 +976,7 @@ def run_preview_server(config: Config, port: int = 8765) -> None:
             "outro": f"{config.outro_sec:.3f}",
             "theme": config.theme,
             "units": config.units,
+            "basemap": config.basemap,
             "data": "/data/trip_data.json",
         }
     )
@@ -1003,6 +1005,7 @@ if __name__ == "__main__":
     parser.add_argument("--outro", type=float, default=None, help="Override OUTRO_SEC.")
     parser.add_argument("--theme", choices=["editorial", "apple"], default=None, help="Visual style theme.")
     parser.add_argument("--units", choices=["km", "mi"], default=None, help="Distance units ('km' or 'mi').")
+    parser.add_argument("--basemap", choices=["sentinel", "esri"], default=None, help="Satellite basemap ('sentinel' or 'esri').")
     parser.add_argument("--nvenc", action="store_true", help="Force GPU WebGL + h264_nvenc.")
     parser.add_argument("--workers", type=int, default=0, help="Render worker count (1 for GPU).")
     parser.add_argument("--lossless-frames", action="store_true", help="Pipe PNG frames instead of JPEG.")
@@ -1025,6 +1028,8 @@ if __name__ == "__main__":
         cfg.theme = args.theme
     if args.units is not None:
         cfg.units = args.units
+    if args.basemap is not None:
+        cfg.basemap = args.basemap
     if args.nvenc:
         cfg.use_nvenc = True
 

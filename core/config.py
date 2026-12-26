@@ -115,6 +115,7 @@ class Config:
     person_id: str = ""
     theme: str = "editorial"  # "editorial" | "apple"
     units: str = "km"  # "km" | "mi"
+    basemap: str = "sentinel"  # "sentinel" (EOX Sentinel-2 Cloudless) | "esri" (ESRI World Imagery)
     show_photos: bool = True
     skip_home_base_photos: bool = True
     fetch_road_routes: bool = True
@@ -210,6 +211,10 @@ def load_config(env_path: Optional[Path] = None) -> Config:
     if units not in {"km", "mi"}:
         raise ValueError(f"Invalid UNITS '{units}'. Expected one of: km, mi.")
 
+    basemap = os.getenv("BASEMAP", "sentinel").strip().lower() or "sentinel"
+    if basemap not in {"sentinel", "esri"}:
+        raise ValueError(f"Invalid BASEMAP '{basemap}'. Expected one of: sentinel, esri.")
+
     return Config(
         source=source,
         local_folder=local_folder,
@@ -246,6 +251,7 @@ def load_config(env_path: Optional[Path] = None) -> Config:
         person_id=person_id,
         theme=theme,
         units=units,
+        basemap=basemap,
         show_photos=_parse_bool(os.getenv("SHOW_PHOTOS"), default=True),
         skip_home_base_photos=_parse_bool(os.getenv("SKIP_HOME_BASE_PHOTOS"), default=True),
         fetch_road_routes=_parse_bool(os.getenv("FETCH_ROAD_ROUTES"), default=True),

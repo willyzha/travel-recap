@@ -600,7 +600,7 @@
       bearing: 0,
       interactive: !CAPTURE_MODE,
       fadeDuration: 0,
-      attributionControl: true,
+      attributionControl: false,
       maxTileCacheSize: 512,
       preserveDrawingBuffer: true,
       style: {

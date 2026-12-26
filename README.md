@@ -140,6 +140,9 @@ Run the test suite with `.venv/bin/pytest -v`.
 
 ---
 
-## License
+## Credits & License
+
+- Satellite imagery: [Sentinel-2 Cloudless 2024](https://s2maps.eu) by EOX IT Services GmbH (CC BY 4.0) & Esri World Imagery
+- 3D Globe rendering: [MapLibre GL JS](https://maplibre.org) · Offline geocoding: GeoNames · Overland routing: OSRM
 
 MIT — see [LICENSE](LICENSE).

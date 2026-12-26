@@ -76,12 +76,10 @@ body {
   mix-blend-mode: overlay;
 }
 
-/* Keep attribution whisper-quiet */
+/* Keep rendered video frames completely free of map UI controls/pills */
 .maplibregl-ctrl-bottom-right,
 .maplibregl-ctrl-bottom-left {
-  opacity: 0.24;
-  transform: scale(0.75);
-  transform-origin: bottom right;
+  display: none !important;
 }
 
 .hidden {

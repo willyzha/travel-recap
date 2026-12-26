@@ -803,7 +803,11 @@ async function init() {
 
     const ping = () => fetch("/api/native/heartbeat", { method: "POST" }).catch(() => {});
     ping();
-    setInterval(ping, 2000);
+    setInterval(ping, 5000);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") ping();
+    });
+    window.addEventListener("focus", ping);
     window.addEventListener("pagehide", () => {
       if (navigator.sendBeacon) navigator.sendBeacon("/api/native/shutdown");
     });
@@ -1120,31 +1124,51 @@ document.getElementById("btn-open-folder").onclick = async () => {
   }
 };
 
-// Immich Login
-document.getElementById("btn-immich-login").onclick = async () => {
+// Immich Login (also auto-invoked if user clicks "Scan Trips" before clicking "Connect")
+async function connectImmich() {
   const statusEl = document.getElementById("immich-status");
+  const btn = document.getElementById("btn-immich-login");
+  btn.disabled = true;
   statusEl.className = "status-line";
   statusEl.textContent = "Connecting…";
-  const res = await fetch("/api/auth/immich", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      immich_url: document.getElementById("immich-url").value,
-      email: document.getElementById("immich-email").value || null,
-      password: document.getElementById("immich-password").value || null,
-      api_key: document.getElementById("immich-apikey").value || null,
-    }),
-  });
-  const data = await res.json();
-  if (!res.ok) {
+  try {
+    const res = await fetch("/api/auth/immich", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        immich_url: document.getElementById("immich-url").value.trim(),
+        email: document.getElementById("immich-email").value.trim() || null,
+        password: document.getElementById("immich-password").value || null,
+        api_key: document.getElementById("immich-apikey").value.trim() || null,
+      }),
+    });
+    let data = {};
+    try {
+      data = await res.json();
+    } catch (_) {
+      throw new Error(`Server returned HTTP ${res.status} (unexpected response).`);
+    }
+    if (!res.ok) {
+      throw new Error(data.detail || `Connection failed (HTTP ${res.status}).`);
+    }
+    state.sessionId = data.session_id;
+    if (data.immich_url) document.getElementById("immich-url").value = data.immich_url;
+    statusEl.className = "status-line ok";
+    statusEl.textContent = `Connected as ${data.user_name}` + (data.scoped_key ? " (least-privilege temporary key)" : "");
+    return true;
+  } catch (err) {
+    const msg = (err && err.message) ? err.message : String(err);
     statusEl.className = "status-line err";
-    statusEl.textContent = data.detail || "Connection failed.";
-    return;
+    statusEl.textContent = /failed to fetch/i.test(msg)
+      ? "Could not reach the local Travel Recap app backend — try closing and reopening Travel Recap."
+      : msg;
+    return false;
+  } finally {
+    btn.disabled = false;
   }
-  state.sessionId = data.session_id;
-  statusEl.className = "status-line ok";
-  statusEl.textContent = `Connected as ${data.user_name}` + (data.scoped_key ? " (least-privilege temporary key)" : "");
-};
+}
+
+document.getElementById("btn-immich-login").onclick = connectImmich;
 
 // Step 1 -> Scan Trips (Async with live spinner & SSE progress bar)
 document.getElementById("btn-scan").onclick = async () => {
@@ -1157,6 +1181,25 @@ document.getElementById("btn-scan").onclick = async () => {
   btn.disabled = true;
   statusEl.className = "status-line";
   statusEl.textContent = "";
+
+  // Auto-connect to Immich if credentials are entered but user skipped clicking "Connect"
+  if (state.source === "immich" && !state.sessionId) {
+    const hasUrl = document.getElementById("immich-url").value.trim().length > 0;
+    const hasCreds = Boolean(
+      document.getElementById("immich-apikey").value.trim() ||
+      (document.getElementById("immich-email").value.trim() && document.getElementById("immich-password").value)
+    );
+    if (hasUrl && hasCreds) {
+      const ok = await connectImmich();
+      if (!ok) {
+        btn.disabled = false;
+        statusEl.className = "status-line err";
+        statusEl.textContent = document.getElementById("immich-status").textContent;
+        return;
+      }
+    }
+  }
+
   progWrap.classList.remove("hidden");
   progMsg.textContent = "Starting photo scan…";
   progFill.style.width = "5%";
@@ -1200,22 +1243,52 @@ document.getElementById("btn-scan").onclick = async () => {
 
     const jobId = startData.job_id;
     await new Promise((resolve, reject) => {
-      const ev = new EventSource(`/api/jobs/${jobId}/events?mode=scan`);
-      ev.onmessage = (e) => {
-        const j = JSON.parse(e.data);
+      let settled = false;
+      const done = (fn, arg) => {
+        if (settled) return;
+        settled = true;
+        fn(arg);
+      };
+      const handleState = (j) => {
         progMsg.textContent = j.message || "Scanning…";
         progFill.style.width = `${Math.max(6, Math.round((j.progress || 0) * 100))}%`;
         if (j.status === "ready") {
-          ev.close();
-          resolve();
-        } else if (j.status === "error") {
-          ev.close();
-          reject(new Error(j.error || j.message || "Scan failed"));
+          done(resolve);
+          return true;
         }
+        if (j.status === "error") {
+          done(reject, new Error(j.error || j.message || "Scan failed"));
+          return true;
+        }
+        return false;
+      };
+      const ev = new EventSource(`/api/jobs/${jobId}/events?mode=scan`);
+      ev.onmessage = (e) => {
+        if (handleState(JSON.parse(e.data))) ev.close();
       };
       ev.onerror = () => {
         ev.close();
-        reject(new Error("Lost connection while scanning trips."));
+        if (settled) return;
+        // Fall back to lightweight status polling if SSE stream drops transiently
+        let fails = 0;
+        const poll = async () => {
+          if (settled) return;
+          try {
+            const r = await fetch(`/api/jobs/${jobId}`);
+            if (!r.ok) throw new Error(`HTTP ${r.status}`);
+            const j = await r.json();
+            fails = 0;
+            if (!handleState(j)) setTimeout(poll, 800);
+          } catch (_) {
+            fails++;
+            if (fails >= 5) {
+              done(reject, new Error("Lost connection to Travel Recap while scanning trips."));
+            } else {
+              setTimeout(poll, 1200);
+            }
+          }
+        };
+        setTimeout(poll, 600);
       };
     });
 

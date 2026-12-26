@@ -3,14 +3,70 @@
 from __future__ import annotations
 
 import json
+import re
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from core.models import PhotoPoint, parse_iso_timestamp
+
+
+def normalize_immich_url(raw_url: str) -> str:
+    """Normalize user-entered Immich URLs (auto-add scheme, strip pasted browser paths like /photos or /api)."""
+    cleaned = (raw_url or "").strip()
+    if not cleaned:
+        raise ValueError("Please enter your Immich server URL (e.g. https://immich.example.com).")
+
+    if not re.match(r"^https?://", cleaned, flags=re.IGNORECASE):
+        host_part = cleaned.split("/", 1)[0].split(":", 1)[0].lower()
+        is_local = (
+            host_part in {"localhost", "127.0.0.1", "0.0.0.0"}
+            or host_part.startswith(("127.", "192.168.", "10."))
+            or re.match(r"^172\.(1[6-9]|2\d|3[01])\.", host_part) is not None
+            or host_part.endswith(".local")
+            or host_part.endswith(".lan")
+        )
+        cleaned = ("http://" if is_local else "https://") + cleaned
+
+    parsed = urlparse(cleaned)
+    if not parsed.netloc:
+        raise ValueError(f"Invalid Immich URL '{raw_url}'. Example: https://immich.example.com")
+
+    path = parsed.path.rstrip("/")
+    for suffix in (
+        "/auth/login",
+        "/photos",
+        "/explore",
+        "/map",
+        "/albums",
+        "/sharing",
+        "/library",
+        "/search",
+        "/api",
+    ):
+        if path.lower().endswith(suffix):
+            path = path[: -len(suffix)].rstrip("/")
+            break
+
+    return f"{parsed.scheme.lower()}://{parsed.netloc}{path}".rstrip("/")
+
+
+def _format_network_error(exc: Exception, base_url: str) -> str:
+    msg = str(exc)
+    if isinstance(exc, requests.exceptions.SSLError):
+        return f"SSL certificate error connecting to {base_url} ({msg[:180]}). Check that HTTPS is valid on your server."
+    if isinstance(exc, requests.exceptions.Timeout):
+        return f"Timed out waiting for Immich at {base_url}. The server may be slow, sleeping, or unreachable."
+    if isinstance(exc, requests.exceptions.ConnectionError):
+        return f"Could not reach Immich server at {base_url}. Double-check the URL, internet/VPN connection, and that Immich is running."
+    return f"Failed to contact Immich server at {base_url}: {msg[:220]}"
 
 
 class ImmichClient:
@@ -21,7 +77,7 @@ class ImmichClient:
         base_url: str,
         api_key: str = "",
         bearer_token: str = "",
-        timeout: int = 30,
+        timeout: int = 60,
     ) -> None:
         if not api_key and not bearer_token:
             raise ValueError(
@@ -31,9 +87,18 @@ class ImmichClient:
             raise ValueError(
                 "IMMICH_API_KEY is still the placeholder value. Configure your real Immich API key or use --source local."
             )
-        self.base_url = base_url.rstrip("/")
+        self.base_url = normalize_immich_url(base_url)
         self.timeout = timeout
         self.session = requests.Session()
+        retry = Retry(
+            total=3,
+            backoff_factor=0.6,
+            status_forcelist=(429, 502, 503, 504),
+            allowed_methods=frozenset({"GET", "HEAD", "OPTIONS"}),
+        )
+        adapter = HTTPAdapter(max_retries=retry, pool_connections=10, pool_maxsize=10)
+        self.session.mount("http://", adapter)
+        self.session.mount("https://", adapter)
         headers = {"Accept": "application/json"}
         if bearer_token:
             headers["Authorization"] = f"Bearer {bearer_token}"
@@ -69,22 +134,40 @@ class ImmichClient:
         Falls back to returning the session JWT only if the Immich server version does not support
         scoped API key creation.
         """
-        base = base_url.rstrip("/")
-        resp = requests.post(
-            f"{base}/api/auth/login",
-            json={"email": email, "password": password},
-            headers={"Accept": "application/json"},
-            timeout=timeout,
-        )
+        base = normalize_immich_url(base_url)
+        try:
+            resp = requests.post(
+                f"{base}/api/auth/login",
+                json={"email": email, "password": password},
+                headers={"Accept": "application/json"},
+                timeout=timeout,
+            )
+        except requests.exceptions.RequestException as exc:
+            raise RuntimeError(_format_network_error(exc, base)) from exc
         if resp.status_code >= 400:
-            raise RuntimeError(f"Immich login failed (HTTP {resp.status_code}): check email and password.")
-        login_data = resp.json()
+            detail = ""
+            try:
+                p = resp.json()
+                if isinstance(p, dict) and p.get("message"):
+                    detail = f" ({p['message']})"
+            except Exception:
+                pass
+            if resp.status_code in {401, 403}:
+                raise RuntimeError(f"Immich login failed (HTTP {resp.status_code}): check email and password{detail}.")
+            raise RuntimeError(f"Immich login failed (HTTP {resp.status_code}) at {base}/api/auth/login{detail}.")
+        try:
+            login_data = resp.json()
+        except Exception as exc:
+            raise RuntimeError(
+                f"Immich server at {base} returned non-JSON response. Make sure the URL points directly to Immich (no login proxy)."
+            ) from exc
         access_token = str(login_data.get("accessToken") or "")
         if not access_token:
             raise RuntimeError("Immich login did not return an accessToken.")
         user_name = str(login_data.get("name") or email.split("@")[0])
 
-        # Try to mint a narrow least-privilege API key, then immediately log out the broad JWT
+        # Try to mint a narrow least-privilege API key, verify it can actually read map markers,
+        # and only then revoke the broad login JWT (otherwise safely keep the working JWT).
         perms = ["map.read", "asset.read", "asset.view"]
         if allow_upload:
             perms.append("asset.upload")
@@ -100,22 +183,43 @@ class ImmichClient:
                 secret = str(kdata.get("secret") or "")
                 key_id = str((kdata.get("apiKey") or {}).get("id") or "")
                 if secret:
-                    # Revoke broad login JWT immediately
-                    try:
-                        requests.post(
-                            f"{base}/api/auth/logout",
-                            headers={"Authorization": f"Bearer {access_token}"},
-                            timeout=10,
-                        )
-                    except Exception:
-                        pass
-                    return {
-                        "api_key": secret,
-                        "bearer_token": "",
-                        "key_id": key_id,
-                        "user_name": user_name,
-                        "user_email": email,
-                    }
+                    # Verify the minted key works on /api/map/markers before revoking the JWT
+                    probe = requests.get(
+                        f"{base}/api/map/markers",
+                        params={
+                            "fileCreatedAfter": "2099-01-01T00:00:00Z",
+                            "fileCreatedBefore": "2099-01-02T00:00:00Z",
+                            "withPartners": "false",
+                        },
+                        headers={"x-api-key": secret, "Accept": "application/json"},
+                        timeout=15,
+                    )
+                    if probe.status_code < 400:
+                        try:
+                            requests.post(
+                                f"{base}/api/auth/logout",
+                                headers={"Authorization": f"Bearer {access_token}"},
+                                timeout=10,
+                            )
+                        except Exception:
+                            pass
+                        return {
+                            "api_key": secret,
+                            "bearer_token": "",
+                            "key_id": key_id,
+                            "user_name": user_name,
+                            "user_email": email,
+                        }
+                    # Minted key lacked map access on this Immich version — clean it up and fall back to JWT
+                    if key_id:
+                        try:
+                            requests.delete(
+                                f"{base}/api/api-keys/{key_id}",
+                                headers={"Authorization": f"Bearer {access_token}"},
+                                timeout=10,
+                            )
+                        except Exception:
+                            pass
         except Exception:
             pass
 
@@ -136,9 +240,30 @@ class ImmichClient:
             pass
 
     def verify_credentials(self) -> Dict[str, Any]:
-        resp = self.session.get(f"{self.base_url}/api/users/me", timeout=self.timeout)
+        try:
+            resp = self.session.get(f"{self.base_url}/api/users/me", timeout=self.timeout)
+        except requests.exceptions.RequestException as exc:
+            raise RuntimeError(_format_network_error(exc, self.base_url)) from exc
+        if resp.status_code == 403:
+            # Scoped API keys (map.read + asset.read + asset.view) may not include user.read — probe /api/map/markers instead
+            probe = self.session.get(
+                f"{self.base_url}/api/map/markers",
+                params={
+                    "fileCreatedAfter": "2099-01-01T00:00:00Z",
+                    "fileCreatedBefore": "2099-01-02T00:00:00Z",
+                    "withPartners": "false",
+                },
+                timeout=self.timeout,
+            )
+            self._raise_for_status(probe)
+            return {"name": "Immich API Key"}
         self._raise_for_status(resp)
-        return resp.json()
+        try:
+            return resp.json()
+        except Exception as exc:
+            raise RuntimeError(
+                f"Immich server at {self.base_url} returned non-JSON response. Check that the URL points directly to Immich."
+            ) from exc
 
     def fetch_map_markers(
         self,
@@ -154,7 +279,10 @@ class ImmichClient:
         }
         if only_favorites:
             params["isFavorite"] = "true"
-        resp = self.session.get(url, params=params, timeout=self.timeout)
+        try:
+            resp = self.session.get(url, params=params, timeout=self.timeout)
+        except requests.exceptions.RequestException as exc:
+            raise RuntimeError(_format_network_error(exc, self.base_url)) from exc
         self._raise_for_status(resp)
         data = resp.json()
         if not isinstance(data, list):
@@ -345,7 +473,7 @@ class ImmichProvider:
                 except Exception:
                     return asset_id, None
 
-            with ThreadPoolExecutor(max_workers=12) as pool:
+            with ThreadPoolExecutor(max_workers=6) as pool:
                 futures = [pool.submit(_fetch_one, aid) for aid in missing_ids]
                 for done, fut in enumerate(as_completed(futures), 1):
                     aid, meta = fut.result()
@@ -413,7 +541,7 @@ class ImmichProvider:
                     return aid, None
 
             dirty = False
-            with ThreadPoolExecutor(max_workers=12) as pool:
+            with ThreadPoolExecutor(max_workers=6) as pool:
                 for fut in as_completed([pool.submit(_one, aid) for aid in missing]):
                     aid, meta = fut.result()
                     if meta:

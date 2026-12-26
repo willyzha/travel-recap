@@ -40,7 +40,7 @@ from core.clustering import (
 )
 from core.config import Config, DEFAULT_HOME_BASES, HomeBase, IS_FROZEN, PROJECT_ROOT, RENDERER_DIR
 from core.models import haversine_km, parse_iso_timestamp
-from core.providers.immich import ImmichClient
+from core.providers.immich import ImmichClient, normalize_immich_url
 from core.render_video import (
     detect_best_hardware_encoder,
     render_video,
@@ -413,8 +413,8 @@ def search_cities(q: str = Query(..., min_length=2)) -> Dict[str, Any]:
 
 @app.post("/api/auth/immich")
 def auth_immich(req: ImmichAuthRequest) -> Dict[str, Any]:
-    url = req.immich_url.strip().rstrip("/")
     try:
+        url = normalize_immich_url(req.immich_url)
         if req.api_key and req.api_key.strip():
             client = ImmichClient(base_url=url, api_key=req.api_key.strip())
             me = client.verify_credentials()

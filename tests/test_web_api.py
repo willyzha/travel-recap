@@ -328,6 +328,16 @@ def test_github_update_checker_and_url_guard(monkeypatch) -> None:
     assert bad.status_code == 400
 
 
+def test_immich_url_normalization() -> None:
+    from core.providers.immich import normalize_immich_url
+
+    assert normalize_immich_url("immich.wzhang.dev") == "https://immich.wzhang.dev"
+    assert normalize_immich_url("https://immich.wzhang.dev/photos/") == "https://immich.wzhang.dev"
+    assert normalize_immich_url("https://immich.wzhang.dev/api") == "https://immich.wzhang.dev"
+    assert normalize_immich_url("192.168.1.50:2283") == "http://192.168.1.50:2283"
+    assert normalize_immich_url("localhost:2283/explore") == "http://localhost:2283"
+
+
 def test_live_preview_endpoints(tmp_path: Path) -> None:
     old_root = job_manager.jobs_root
     job_manager.jobs_root = tmp_path / "jobs"

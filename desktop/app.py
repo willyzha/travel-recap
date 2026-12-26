@@ -241,9 +241,9 @@ def main() -> int:
             if job_manager.has_active_jobs():
                 continue
             if seen:
-                # Exit cleanly ~2.5s after window close (allowing F5 reloads to cancel shutdown)
-                # or after 15s of missed heartbeats
-                if (shut_at > 0.0 and now - shut_at >= 2.5) or (last_hb > 0.0 and now - last_hb >= 15.0):
+                # Exit cleanly ~2.5s after explicit window close (allowing F5 reloads to cancel shutdown),
+                # or after 5 minutes of missed heartbeats (browsers throttle background tabs to 60s+ / App Nap).
+                if (shut_at > 0.0 and now - shut_at >= 2.5) or (last_hb > 0.0 and now - last_hb >= 300.0):
                     break
             else:
                 # Generous 90s startup grace period in case browser takes a while to open

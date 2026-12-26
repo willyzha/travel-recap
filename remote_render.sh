@@ -16,9 +16,9 @@ if [[ -f ".env" ]]; then
   YEAR="$(grep -E '^YEAR=' .env | tail -n1 | cut -d= -f2- || echo 2026)"
   OUTPUT_RESOLUTION="$(grep -E '^OUTPUT_RESOLUTION=' .env | tail -n1 | cut -d= -f2- || echo 1080x1920)"
   FPS="$(grep -E '^FPS=' .env | tail -n1 | cut -d= -f2- || echo 30)"
-  DURATION_SEC="$(grep -E '^DURATION_SEC=' .env | tail -n1 | cut -d= -f2- || echo 40)"
+  DURATION_SEC="$(grep -E '^DURATION_SEC=' .env | tail -n1 | cut -d= -f2- || echo 45)"
   INTRO_SEC="$(grep -E '^INTRO_SEC=' .env | tail -n1 | cut -d= -f2- || echo 2.5)"
-  OUTRO_SEC="$(grep -E '^OUTRO_SEC=' .env | tail -n1 | cut -d= -f2- || echo 11.0)"
+  OUTRO_SEC="$(grep -E '^OUTRO_SEC=' .env | tail -n1 | cut -d= -f2- || echo 14.0)"
   SHOW_PHOTOS="$(grep -E '^SHOW_PHOTOS=' .env | tail -n1 | cut -d= -f2- || echo true)"
   THEME="$(grep -E '^THEME=' .env | tail -n1 | cut -d= -f2- || echo editorial)"
   UNITS="$(grep -E '^UNITS=' .env | tail -n1 | cut -d= -f2- || echo km)"
@@ -28,9 +28,9 @@ else
   YEAR="2026"
   OUTPUT_RESOLUTION="1080x1920"
   FPS="30"
-  DURATION_SEC="40"
+  DURATION_SEC="45"
   INTRO_SEC="2.5"
-  OUTRO_SEC="11.0"
+  OUTRO_SEC="14.0"
   SHOW_PHOTOS="true"
   THEME="editorial"
   UNITS="km"
@@ -45,6 +45,7 @@ while [[ $# -gt 0 ]]; do
     --resolution) OUTPUT_RESOLUTION="$2"; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
     --fps) FPS="$2"; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
     --duration) DURATION_SEC="$2"; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
+    --outro) OUTRO_SEC="$2"; EXTRA_ARGS+=("$1" "$2"); shift 2 ;;
     --theme) THEME="$2"; shift 2 ;;
     --units) UNITS="$2"; shift 2 ;;
     --basemap) BASEMAP="$2"; shift 2 ;;

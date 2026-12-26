@@ -17,7 +17,7 @@ def test_web_capabilities_and_city_search() -> None:
     resp = client.get("/api/capabilities")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["version"] == "0.1.11"
+    assert body["version"] == "0.1.12"
     assert body["default_home_base"]["name"] == "New York City, NY"
 
     cities = client.get("/api/cities?q=Paris").json()["cities"]
@@ -281,7 +281,51 @@ def test_basemap_config_and_render_request_validation() -> None:
     assert Config().basemap == "sentinel"
     assert RenderRequest().basemap == "sentinel"
     assert RenderRequest(basemap="esri").basemap == "esri"
-    assert RenderRequest(draft=True).draft is True
+    assert RenderRequest(draft=True, outro_sec=16.0).outro_sec == 16.0
+
+
+def test_github_update_checker_and_url_guard(monkeypatch) -> None:
+    import web.app as webapp
+
+    assert webapp._parse_semver("v0.1.12") > webapp._parse_semver("0.1.9")
+    assert webapp._parse_semver("0.2.0") > webapp._parse_semver("0.1.99")
+
+    sample_assets = [
+        {"name": "TravelRecap-windows-x86_64.zip", "browser_download_url": "https://github.com/willyzha/travel-recap/releases/download/v9.9.9/TravelRecap-windows-x86_64.zip"},
+        {"name": "TravelRecap-windows-x86_64-setup.exe", "browser_download_url": "https://github.com/willyzha/travel-recap/releases/download/v9.9.9/TravelRecap-windows-x86_64-setup.exe"},
+        {"name": "TravelRecap-macos-arm64.dmg", "browser_download_url": "https://github.com/willyzha/travel-recap/releases/download/v9.9.9/TravelRecap-macos-arm64.dmg"},
+        {"name": "TravelRecap-linux-x86_64.tar.gz", "browser_download_url": "https://github.com/willyzha/travel-recap/releases/download/v9.9.9/TravelRecap-linux-x86_64.tar.gz"},
+    ]
+    assert webapp._select_platform_asset(sample_assets, "Windows")["name"] == "TravelRecap-windows-x86_64-setup.exe"
+    assert webapp._select_platform_asset(sample_assets, "Darwin")["name"] == "TravelRecap-macos-arm64.dmg"
+    assert webapp._select_platform_asset(sample_assets, "Linux")["name"] == "TravelRecap-linux-x86_64.tar.gz"
+
+    class _FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "tag_name": "v9.9.9",
+                "html_url": "https://github.com/willyzha/travel-recap/releases/tag/v9.9.9",
+                "body": "Test release",
+                "assets": sample_assets,
+            }
+
+    monkeypatch.setattr(webapp.requests, "get", lambda *a, **k: _FakeResp())
+    webapp._UPDATE_CACHE["payload"] = None
+    client = TestClient(app)
+    r = client.get("/api/update/check?force=1")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    assert body["update_available"] is True
+    assert body["latest_version"] == "9.9.9"
+    assert body["asset_name"] is not None
+
+    # Install endpoint rejects non-GitHub URLs even in Desktop mode
+    monkeypatch.setenv("DESKTOP_MODE", "1")
+    bad = client.post("/api/update/install", json={"download_url": "https://evil.example.com/setup.exe"})
+    assert bad.status_code == 400
 
 
 def test_live_preview_endpoints(tmp_path: Path) -> None:

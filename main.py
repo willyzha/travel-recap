@@ -36,8 +36,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--year", type=int, default=None, help="Target year (e.g. 2025 or 2026).")
     parser.add_argument("--title", type=str, default=None, help="Override title (e.g. '2025 Travel Recap').")
     parser.add_argument("--resolution", type=str, default=None, help="Override OUTPUT_RESOLUTION (1080x1920 or 1920x1080).")
-    parser.add_argument("--fps", type=int, default=None, help="Override FPS (default 60).")
+    parser.add_argument("--fps", type=int, default=None, help="Override FPS (default 30).")
     parser.add_argument("--duration", type=float, default=None, help="Override DURATION_SEC.")
+    parser.add_argument("--outro", type=float, default=None, help="Override OUTRO_SEC (final spinning globe duration).")
     parser.add_argument("--units", choices=["km", "mi"], default=None, help="Distance display units ('km' or 'mi').")
     parser.add_argument("--theme", choices=["editorial", "apple"], default=None, help="Visual theme ('editorial' or 'apple').")
     parser.add_argument("--basemap", choices=["sentinel", "esri"], default=None, help="Satellite imagery ('sentinel' or 'esri').")
@@ -85,9 +86,11 @@ def main() -> int:
         config.fps = args.fps
     if args.duration is not None:
         config.duration_sec = args.duration
-        if config.intro_sec + config.outro_sec >= config.duration_sec:
-            config.intro_sec = min(config.intro_sec, config.duration_sec * 0.15)
-            config.outro_sec = min(config.outro_sec, config.duration_sec * 0.20)
+    if args.outro is not None:
+        config.outro_sec = args.outro
+    if config.intro_sec + config.outro_sec >= config.duration_sec:
+        config.intro_sec = min(config.intro_sec, config.duration_sec * 0.15)
+        config.outro_sec = min(config.outro_sec, config.duration_sec * 0.30)
     if args.units is not None:
         config.units = args.units
     if args.theme is not None:
@@ -156,6 +159,8 @@ def main() -> int:
             extra_args.extend(["--fps", str(args.fps)])
         if args.duration is not None:
             extra_args.extend(["--duration", str(args.duration)])
+        if args.outro is not None:
+            extra_args.extend(["--outro", str(args.outro)])
         if not config.show_photos:
             extra_args.append("--no-photos")
         if args.lossless_frames:

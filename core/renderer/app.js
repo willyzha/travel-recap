@@ -10,9 +10,9 @@
 
   const params = new URLSearchParams(window.location.search);
   const CAPTURE_MODE = params.get("capture") === "1";
-  const DURATION_SEC = parseFloat(params.get("duration") || "40");
+  const DURATION_SEC = parseFloat(params.get("duration") || "45");
   const INTRO_SEC = parseFloat(params.get("intro") || "2.5");
-  const OUTRO_SEC = parseFloat(params.get("outro") || "11.0");
+  const OUTRO_SEC = parseFloat(params.get("outro") || "14.0");
   const DATA_URL = params.get("data") || "/data/trip_data.json";
   const THEME = (params.get("theme") || "editorial").toLowerCase() === "apple" ? "apple" : "editorial";
   const URL_UNITS = (params.get("units") || "").toLowerCase();
@@ -178,7 +178,7 @@
   }
 
   function formatMonthYear(isoStr) {
-    const fmt = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+    const fmt = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
     return fmt.format(new Date(isoStr));
   }
 
@@ -674,6 +674,7 @@
 
     const elTimelineBar = document.getElementById("timeline-bar");
     const elTimelineFill = document.getElementById("timeline-fill");
+    const elTimelineMonths = [...document.querySelectorAll("#timeline-bar .timeline-months span")];
     const elBottomTotalKm = document.getElementById("bottom-total-km");
 
     const elIntroCard = document.getElementById("intro-card");
@@ -1146,39 +1147,66 @@
           arcCtx.stroke();
           arcCtx.restore();
 
-          // Direct cartographic uppercase city text with dark ink halo & collision avoidance in full-globe overview
+          // Direct cartographic uppercase city text with dark ink halo & 6-slot radial collision solver
           if (isCurrent || state.showAllLabels) {
             const text = (stop.city || stop.label || "").toUpperCase();
-            const activePx = Math.round(21 * uiScale);
-            const overviewPx = Math.round(14.5 * uiScale);
+            const activePx = Math.round(20 * uiScale);
+            const overviewPx = Math.round(13.2 * uiScale);
             arcCtx.save();
             arcCtx.font = isCurrent
               ? `700 ${activePx}px ${labelFontFamily}`
               : `600 ${overviewPx}px ${labelFontFamily}`;
             if ("letterSpacing" in arcCtx) {
-              arcCtx.letterSpacing = isCurrent ? "0.12em" : "0.10em";
+              arcCtx.letterSpacing = isCurrent ? "0.12em" : "0.09em";
             }
-            const tw = arcCtx.measureText(text).width + 12;
-            const th = isCurrent ? activePx + 6 : overviewPx + 6;
-            // Flip label to left of pin if too close to right viewport edge
-            const flipLeft = sp.x + 15 + tw > w - 18;
-            const tx = flipLeft ? (sp.x - 15 - tw + 12) : (sp.x + 15);
-            const box = { x0: tx - 5, y0: sp.y - th * 0.55, x1: tx + tw, y1: sp.y + th * 0.55 };
-            const collides = !isCurrent && placedLabelBoxes.some(
-              (b) => !(box.x1 < b.x0 || box.x0 > b.x1 || box.y1 < b.y0 || box.y0 > b.y1)
-            );
-            if (!collides) {
-              placedLabelBoxes.push(box);
+            const tw = arcCtx.measureText(text).width + 8;
+            const th = isCurrent ? activePx + 4 : overviewPx + 4;
+            const gapX = isCurrent ? 14 : 10;
+            const gapY = Math.round(th * 0.92);
+
+            const candidates = isCurrent
+              ? (sp.x + gapX + tw > w - 16
+                  ? [{ x: sp.x - gapX - tw + 8, y: sp.y }]
+                  : [{ x: sp.x + gapX, y: sp.y }])
+              : [
+                  { x: sp.x + gapX, y: sp.y },
+                  { x: sp.x - gapX - tw + 8, y: sp.y },
+                  { x: sp.x + 8, y: sp.y - gapY },
+                  { x: sp.x + 8, y: sp.y + gapY },
+                  { x: sp.x - 8 - tw + 8, y: sp.y - gapY },
+                  { x: sp.x - 8 - tw + 8, y: sp.y + gapY },
+                ];
+
+            let chosen = null;
+            for (const c of candidates) {
+              const box = {
+                x0: c.x - 3,
+                y0: c.y - th * 0.52,
+                x1: c.x + tw - 4,
+                y1: c.y + th * 0.52,
+              };
+              const inBounds = box.x0 >= 8 && box.x1 <= w - 8 && box.y0 >= 8 && box.y1 <= h - 8;
+              const collides = !isCurrent && placedLabelBoxes.some(
+                (b) => !(box.x1 < b.x0 || box.x0 > b.x1 || box.y1 < b.y0 || box.y0 > b.y1)
+              );
+              if ((inBounds || isCurrent) && !collides) {
+                chosen = { x: c.x, y: c.y, box };
+                break;
+              }
+            }
+
+            if (chosen) {
+              placedLabelBoxes.push(chosen.box);
               arcCtx.textBaseline = "middle";
               arcCtx.lineJoin = "round";
-              arcCtx.lineWidth = isCurrent ? 5.6 : 4.2;
+              arcCtx.lineWidth = isCurrent ? 5.6 : 4.0;
               arcCtx.strokeStyle = "rgba(8, 10, 14, 0.88)";
-              arcCtx.strokeText(text, tx, sp.y + 0.5);
+              arcCtx.strokeText(text, chosen.x, chosen.y + 0.5);
 
               arcCtx.fillStyle = isCurrent
                 ? (IS_EDITORIAL ? "#fbf7ef" : "#ffffff")
-                : (IS_EDITORIAL ? "rgba(248, 243, 232, 0.90)" : "rgba(255, 255, 255, 0.88)");
-              arcCtx.fillText(text, tx, sp.y + 0.5);
+                : (IS_EDITORIAL ? "rgba(248, 243, 232, 0.92)" : "rgba(255, 255, 255, 0.90)");
+              arcCtx.fillText(text, chosen.x, chosen.y + 0.5);
             }
             arcCtx.restore();
           }
@@ -1358,6 +1386,19 @@
         const journeyU = clamp((t - timeline.journeyStart) / Math.max(0.01, timeline.journeyEnd - timeline.journeyStart), 0, 1);
         const smoothYearProg = lerp(timelineStartFrac, timelineEndFrac, journeyU);
         elTimelineFill.style.width = `${(smoothYearProg * 100).toFixed(2)}%`;
+
+        // Dynamically highlight the active month while shrinking/dimming inactive months
+        const monthPos = clamp(smoothYearProg * 12 - 0.5, 0, 11);
+        for (let m = 0; m < elTimelineMonths.length; m++) {
+          const span = elTimelineMonths[m];
+          const d = Math.abs(m - monthPos);
+          const focus = Math.exp(-d * d * 1.45);
+          const mOpacity = lerp(0.28, 1.0, focus);
+          const mScale = lerp(0.82, 1.34, focus);
+          span.style.opacity = mOpacity.toFixed(3);
+          span.style.transform = `scale(${mScale.toFixed(3)})`;
+          span.classList.toggle("is-active", focus > 0.55);
+        }
 
         showPins = true;
 

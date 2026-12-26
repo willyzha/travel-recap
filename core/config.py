@@ -94,9 +94,9 @@ class Config:
     output_width: int = 1080
     output_height: int = 1920
     fps: int = 30
-    duration_sec: float = 40.0
+    duration_sec: float = 45.0
     intro_sec: float = 2.5
-    outro_sec: float = 11.0
+    outro_sec: float = 14.0
     use_nvenc: bool = False
     use_gpu_webgl: Optional[bool] = None  # None = auto (D3D11 on Windows, Metal on macOS, EGL when use_nvenc on Linux)
     audio_path: Optional[Path] = None
@@ -173,9 +173,9 @@ def load_config(env_path: Optional[Path] = None) -> Config:
     width, height = _parse_resolution(os.getenv("OUTPUT_RESOLUTION", "1080x1920"))
     year = int(os.getenv("YEAR", "2026"))
     fps = int(os.getenv("FPS", "30"))
-    duration_sec = float(os.getenv("DURATION_SEC", "40"))
+    duration_sec = float(os.getenv("DURATION_SEC", "45"))
     intro_sec = float(os.getenv("INTRO_SEC", "2.5"))
-    outro_sec = float(os.getenv("OUTRO_SEC", "11.0"))
+    outro_sec = float(os.getenv("OUTRO_SEC", "14.0"))
 
     if intro_sec + outro_sec >= duration_sec:
         raise ValueError(

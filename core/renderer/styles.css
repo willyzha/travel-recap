@@ -153,10 +153,12 @@ body.theme-editorial .photo-meta {
 
 body.theme-editorial .photo-city {
   font-family: var(--font-serif);
-  font-size: clamp(13px, 3.6vmin, 44px);
+  font-size: clamp(12px, 3.0vmin, 38px);
   font-weight: 700;
   letter-spacing: -0.015em;
   color: #181614;
+  min-width: 0;
+  flex: 1 1 auto;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -164,11 +166,12 @@ body.theme-editorial .photo-city {
 
 body.theme-editorial .photo-sub {
   font-family: var(--font-editorial-sans);
-  font-size: clamp(8px, 2.0vmin, 24px);
+  font-size: clamp(8px, 1.55vmin, 19px);
   font-weight: 600;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
   color: #5a5248;
+  flex-shrink: 0;
   white-space: nowrap;
 }
 
@@ -289,14 +292,29 @@ body.theme-editorial .timeline-fill {
 }
 
 body.theme-editorial .timeline-months {
-  margin-top: clamp(5px, 1.1vmin, 12px);
+  margin-top: clamp(6px, 1.1vmin, 12px);
   display: flex;
   justify-content: space-between;
-  font-size: clamp(7px, 1.75vmin, 21px);
-  font-weight: 600;
+  align-items: center;
+  font-size: clamp(7px, 1.35vmin, 16px);
+  font-weight: 500;
   letter-spacing: 0.06em;
   color: rgba(248, 243, 232, 0.78);
   text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+}
+
+body.theme-editorial .timeline-months span,
+body.theme-apple .timeline-months span {
+  display: inline-block;
+  transform-origin: center center;
+  opacity: 0.30;
+  will-change: transform, opacity;
+}
+
+body.theme-editorial .timeline-months span.is-active {
+  font-weight: 700;
+  color: #f3c49d;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.95);
 }
 
 /* Editorial Intro Card */
@@ -505,21 +523,24 @@ body.theme-apple .photo-meta {
 }
 
 body.theme-apple .photo-city {
-  font-size: clamp(13px, 3.5vmin, 42px);
+  font-size: clamp(12px, 3.0vmin, 38px);
   font-weight: 700;
   letter-spacing: -0.03em;
   color: #ffffff;
   text-shadow: 0 4px 20px rgba(0, 0, 0, 0.78);
+  min-width: 0;
+  flex: 1 1 auto;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 body.theme-apple .photo-sub {
-  font-size: clamp(8px, 2.1vmin, 25px);
+  font-size: clamp(8px, 1.55vmin, 19px);
   font-weight: 600;
   color: rgba(255, 255, 255, 0.84);
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.78);
+  flex-shrink: 0;
   white-space: nowrap;
 }
 
@@ -625,14 +646,21 @@ body.theme-apple .timeline-fill {
 }
 
 body.theme-apple .timeline-months {
-  margin-top: 12px;
+  margin-top: clamp(6px, 1.1vmin, 12px);
   display: flex;
   justify-content: space-between;
-  font-size: clamp(12px, 1.75vmin, 21px);
-  font-weight: 600;
+  align-items: center;
+  font-size: clamp(7px, 1.35vmin, 16px);
+  font-weight: 500;
   letter-spacing: 0.06em;
   color: rgba(255, 255, 255, 0.74);
   text-shadow: 0 2px 10px rgba(0, 0, 0, 0.84);
+}
+
+body.theme-apple .timeline-months span.is-active {
+  font-weight: 700;
+  color: #ffffff;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.95);
 }
 
 /* Apple Intro Card */

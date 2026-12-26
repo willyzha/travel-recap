@@ -26,6 +26,8 @@ from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
+import requests
+from urllib.parse import urlparse
 
 from core import __version__
 from core.clustering import (
@@ -169,7 +171,8 @@ class RenderRequest(BaseModel):
     show_photos: bool = True
     resolution: str = Field("1080x1920", pattern=r"^\d+x\d+$")
     fps: int = Field(30, ge=10, le=60)
-    duration_sec: float = Field(40.0, ge=10.0, le=180.0)
+    duration_sec: float = Field(45.0, ge=10.0, le=180.0)
+    outro_sec: Optional[float] = Field(None, ge=4.0, le=30.0)
     draft: bool = False
     output_dir: Optional[str] = None
     use_nvenc: Optional[bool] = None
@@ -232,6 +235,175 @@ def get_capabilities() -> Dict[str, Any]:
         "hardware_encoder": hw_enc,
         "gpu_webgl_default": sys.platform in {"win32", "darwin"} or hw_enc is not None,
     }
+
+
+GITHUB_REPO = os.getenv("TRAVEL_RECAP_GITHUB_REPO", "willyzha/travel-recap").strip() or "willyzha/travel-recap"
+_UPDATE_CACHE: Dict[str, Any] = {"fetched_at": 0.0, "payload": None}
+
+
+def _parse_semver(tag: str) -> tuple[int, ...]:
+    cleaned = re.sub(r"^v", "", (tag or "").strip(), flags=re.IGNORECASE)
+    cleaned = cleaned.split("-", 1)[0].split("+", 1)[0]
+    parts = [int(p) for p in re.findall(r"\d+", cleaned)]
+    return tuple(parts) if parts else (0,)
+
+
+def _select_platform_asset(assets: List[Dict[str, Any]], system_name: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    sys_name = (system_name or platform.system()).lower()
+    by_name = [(str(a.get("name") or ""), a) for a in assets if a.get("browser_download_url")]
+    if sys_name == "windows":
+        prefs = ("-windows-", "setup.exe", ".exe", ".zip")
+        for n, a in by_name:
+            nl = n.lower()
+            if "windows" in nl and nl.endswith("-setup.exe"):
+                return a
+        for n, a in by_name:
+            nl = n.lower()
+            if "windows" in nl and (nl.endswith(".exe") or nl.endswith(".zip")):
+                return a
+        _ = prefs
+    elif sys_name == "darwin":
+        for n, a in by_name:
+            nl = n.lower()
+            if "macos" in nl and nl.endswith(".dmg"):
+                return a
+        for n, a in by_name:
+            nl = n.lower()
+            if "macos" in nl or nl.endswith(".dmg"):
+                return a
+    else:
+        for n, a in by_name:
+            nl = n.lower()
+            if "linux" in nl and nl.endswith(".tar.gz"):
+                return a
+    return None
+
+
+@app.get("/api/update/check")
+def check_for_updates(force: bool = Query(False)) -> Dict[str, Any]:
+    now = time.time()
+    if not force and _UPDATE_CACHE["payload"] is not None and (now - _UPDATE_CACHE["fetched_at"]) < 900:
+        return dict(_UPDATE_CACHE["payload"])
+
+    api_url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+    fallback_url = f"https://github.com/{GITHUB_REPO}/releases/latest"
+    try:
+        resp = requests.get(
+            api_url,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": f"TravelRecap/{__version__}",
+            },
+            timeout=5,
+        )
+        if resp.status_code != 200:
+            raise RuntimeError(f"GitHub API returned HTTP {resp.status_code}")
+        data = resp.json()
+        tag = str(data.get("tag_name") or "").strip()
+        latest_ver = re.sub(r"^v", "", tag, flags=re.IGNORECASE)
+        cur_tuple = _parse_semver(__version__)
+        latest_tuple = _parse_semver(latest_ver)
+        update_available = bool(latest_ver and latest_tuple > cur_tuple)
+        asset = _select_platform_asset(data.get("assets") or [])
+        payload = {
+            "ok": True,
+            "current_version": __version__,
+            "latest_version": latest_ver or __version__,
+            "tag_name": tag or f"v{__version__}",
+            "update_available": update_available,
+            "release_url": str(data.get("html_url") or fallback_url),
+            "download_url": str(asset.get("browser_download_url")) if asset else str(data.get("html_url") or fallback_url),
+            "asset_name": str(asset.get("name")) if asset else None,
+            "published_at": data.get("published_at"),
+            "release_notes": str(data.get("body") or "").strip()[:1200],
+            "desktop_mode": _is_desktop_mode(),
+        }
+        _UPDATE_CACHE["fetched_at"] = now
+        _UPDATE_CACHE["payload"] = payload
+        return dict(payload)
+    except Exception as exc:
+        return {
+            "ok": False,
+            "current_version": __version__,
+            "latest_version": __version__,
+            "update_available": False,
+            "release_url": fallback_url,
+            "download_url": fallback_url,
+            "asset_name": None,
+            "desktop_mode": _is_desktop_mode(),
+            "error": str(exc),
+        }
+
+
+class UpdateInstallRequest(BaseModel):
+    download_url: str = Field(..., min_length=12)
+    asset_name: Optional[str] = None
+
+
+@app.post("/api/update/install")
+def install_update_desktop(req: UpdateInstallRequest) -> Dict[str, Any]:
+    """Download the verified GitHub Release installer/DMG/archive into ~/Downloads and open it."""
+    if not _is_desktop_mode():
+        raise HTTPException(status_code=403, detail="One-click update installer is only available in Desktop mode.")
+
+    parsed = urlparse(req.download_url.strip())
+    allowed_hosts = {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
+    if parsed.scheme != "https" or (parsed.hostname or "").lower() not in allowed_hosts:
+        raise HTTPException(status_code=400, detail="Refusing download URL outside official GitHub Releases.")
+    if (parsed.hostname or "").lower() == "github.com" and f"/{GITHUB_REPO}/releases/".lower() not in parsed.path.lower():
+        raise HTTPException(status_code=400, detail=f"URL does not match official repository {GITHUB_REPO}.")
+
+    downloads_dir = Path.home() / "Downloads"
+    downloads_dir.mkdir(parents=True, exist_ok=True)
+    raw_name = Path(req.asset_name or Path(parsed.path).name or "TravelRecap-update").name
+    safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", raw_name)
+    dest = downloads_dir / safe_name
+
+    try:
+        with requests.get(
+            req.download_url.strip(),
+            stream=True,
+            timeout=120,
+            headers={"User-Agent": f"TravelRecap/{__version__}"},
+            allow_redirects=True,
+        ) as r:
+            r.raise_for_status()
+            with open(dest, "wb") as fh:
+                for chunk in r.iter_content(chunk_size=262144):
+                    if chunk:
+                        fh.write(chunk)
+    except Exception as exc:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(status_code=502, detail=f"Failed to download update: {exc}") from exc
+
+    system = platform.system()
+    launched = False
+    action_msg = f"Downloaded {dest.name} to {downloads_dir}"
+    try:
+        if system == "Windows":
+            if dest.suffix.lower() == ".exe":
+                subprocess.Popen([str(dest)])
+                launched = True
+                action_msg = f"Launched installer {dest.name} — follow the wizard to finish updating."
+            else:
+                subprocess.Popen(["explorer", f"/select,{dest}"])
+                action_msg = f"Downloaded {dest.name} and opened in Explorer."
+        elif system == "Darwin":
+            if dest.suffix.lower() == ".dmg":
+                subprocess.Popen(["open", str(dest)])
+                launched = True
+                action_msg = f"Opened {dest.name} — drag TravelRecap to Applications to finish updating."
+            else:
+                subprocess.Popen(["open", "-R", str(dest)])
+                action_msg = f"Downloaded {dest.name} and revealed in Finder."
+        else:
+            if shutil.which("xdg-open"):
+                subprocess.Popen(["xdg-open", str(downloads_dir)])
+            action_msg = f"Downloaded {dest.name} to {downloads_dir}. Extract to finish updating."
+    except Exception as exc:
+        action_msg = f"Downloaded to {dest}, but could not auto-open ({exc})."
+
+    return {"ok": True, "path": str(dest), "launched": launched, "message": action_msg}
 
 
 @app.get("/api/cities")
@@ -806,7 +978,10 @@ def start_render(job_id: str, req: RenderRequest) -> Dict[str, Any]:
     is_draft = bool(req.draft)
     cfg.duration_sec = req.duration_sec
     cfg.intro_sec = 2.5
-    cfg.outro_sec = min(11.0, max(6.0, round(req.duration_sec * 0.30, 1)))
+    if req.outro_sec is not None:
+        cfg.outro_sec = min(req.outro_sec, max(4.0, round(req.duration_sec - cfg.intro_sec - 4.0, 1)))
+    else:
+        cfg.outro_sec = min(14.0, max(6.0, round(req.duration_sec * 0.31, 1)))
     if is_draft:
         # Fast Draft MP4: preserves exact final duration & pacing; reduces resolution (360p) & fps (12) for speed
         cfg.output_width, cfg.output_height = (360, 640) if req_h > req_w else (640, 360)

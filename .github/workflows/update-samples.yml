@@ -6,11 +6,15 @@ on:
       fps:
         description: "Sample video FPS"
         required: false
-        default: "20"
+        default: "18"
       duration:
         description: "Sample duration in seconds"
         required: false
-        default: "20"
+        default: "26"
+      outro:
+        description: "Outro globe spin duration in seconds"
+        required: false
+        default: "10"
       theme:
         description: "Theme (editorial or apple)"
         required: false
@@ -41,6 +45,7 @@ jobs:
           python scripts/render_samples.py \
             --fps "${{ github.event.inputs.fps }}" \
             --duration "${{ github.event.inputs.duration }}" \
+            --outro "${{ github.event.inputs.outro }}" \
             --theme "${{ github.event.inputs.theme }}" \
             --basemap "${{ github.event.inputs.basemap }}" \
             --workers 2

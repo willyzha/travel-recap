@@ -251,6 +251,18 @@
     }
     .preview-transport input[type="range"] { flex: 1; min-width: 140px; padding: 0; accent-color: var(--accent); cursor: pointer; background: transparent; border: none; }
     .preview-readout { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; min-width: 84px; text-align: right; }
+
+    /* Update Banner & Header Meta */
+    .header-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+    .update-banner {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      background: linear-gradient(90deg, rgba(232, 132, 76, 0.16), rgba(73, 184, 142, 0.12));
+      border: 1px solid rgba(232, 132, 76, 0.45);
+      border-radius: 14px; padding: 12px 16px; margin-bottom: 18px;
+    }
+    .update-banner-text { font-size: 13px; color: var(--text); }
+    .update-banner-text strong { color: #f6b289; }
+    .update-banner-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
   </style>
 </head>
 <body>
@@ -263,8 +275,25 @@
           <p class="tagline">Turn your geotagged year in photos into a 3D globe film — local folders or Immich.</p>
         </div>
       </div>
-      <span class="badge" id="mode-badge">WEB</span>
+      <div class="header-meta">
+        <button class="btn btn-ghost btn-sm" id="btn-check-update" type="button" title="Check GitHub Releases for a newer version">Check Updates</button>
+        <span class="badge" id="mode-badge">WEB</span>
+      </div>
     </header>
+
+    <!-- GitHub Release Update Banner (shown automatically when a newer release exists) -->
+    <div class="update-banner hidden" id="update-banner">
+      <div>
+        <div class="update-banner-text" id="update-banner-msg"></div>
+        <div class="update-banner-sub" id="update-banner-sub"></div>
+      </div>
+      <div class="row">
+        <button class="btn btn-sm hidden" id="btn-install-update" type="button">Update Now</button>
+        <a class="btn btn-sm hidden" id="btn-download-update" target="_blank" rel="noopener">Download Update</a>
+        <a class="btn btn-ghost btn-sm" id="btn-release-notes" target="_blank" rel="noopener">Release Notes</a>
+        <button class="btn-icon" id="btn-dismiss-update" type="button" title="Dismiss">×</button>
+      </div>
+    </div>
 
     <!-- STEP 1: Source & Settings -->
     <section class="panel" id="step-1">
@@ -357,7 +386,7 @@
         </div>
         <div>
           <label>Duration (seconds)</label>
-          <input id="duration" type="number" value="40" min="15" max="180" />
+          <input id="duration" type="number" value="45" min="15" max="180" />
         </div>
         <div class="city-suggestions">
           <label>Home Base (blank = auto-detect)</label>
@@ -466,6 +495,14 @@
                 <option value="esri">ESRI World Imagery (Classic)</option>
               </select>
               <div class="hint">Sentinel-2 keeps ocean & land tones uniform across zooms.</div>
+            </div>
+            <div>
+              <div class="label-row">
+                <label>Final Globe Spin (seconds)</label>
+                <button class="field-reset" type="button" data-reset-for="outro-sec" title="Reset to 14s">↺ Reset</button>
+              </div>
+              <input id="outro-sec" type="number" value="14" min="4" max="30" step="1" />
+              <div class="hint">Length of the summary &amp; 360° globe spin (higher = calmer).</div>
             </div>
           </div>
 
@@ -771,7 +808,94 @@ async function init() {
       if (navigator.sendBeacon) navigator.sendBeacon("/api/native/shutdown");
     });
   }
+  // Quiet background check for a newer GitHub Release (never blocks startup)
+  checkForUpdates(false);
 }
+
+let latestUpdateInfo = null;
+
+async function checkForUpdates(manual = false) {
+  const btn = document.getElementById("btn-check-update");
+  const banner = document.getElementById("update-banner");
+  const msgEl = document.getElementById("update-banner-msg");
+  const subEl = document.getElementById("update-banner-sub");
+  const btnInstall = document.getElementById("btn-install-update");
+  const btnDl = document.getElementById("btn-download-update");
+  const btnNotes = document.getElementById("btn-release-notes");
+
+  if (manual) {
+    btn.disabled = true;
+    btn.textContent = "Checking…";
+  }
+  try {
+    const res = await fetch(`/api/update/check${manual ? "?force=1" : ""}`);
+    const data = await res.json();
+    latestUpdateInfo = data;
+
+    if (data.update_available) {
+      msgEl.innerHTML = `New version <strong>v${escAttr(data.latest_version)}</strong> is available (you are on v${escAttr(data.current_version)}).`;
+      subEl.textContent = state.desktopMode && data.asset_name
+        ? `Ready to download & launch ${data.asset_name} from GitHub Releases.`
+        : "Download the latest release from GitHub (or run docker compose pull if self-hosting).";
+      btnNotes.href = data.release_url;
+      if (state.desktopMode && data.asset_name) {
+        btnInstall.classList.remove("hidden");
+        btnInstall.disabled = false;
+        btnInstall.textContent = "Update Now";
+        btnDl.classList.add("hidden");
+      } else {
+        btnInstall.classList.add("hidden");
+        btnDl.href = data.download_url || data.release_url;
+        btnDl.classList.remove("hidden");
+      }
+      banner.classList.remove("hidden");
+    } else if (manual) {
+      btn.textContent = data.ok ? "Up to date ✓" : "Check failed";
+      setTimeout(() => { btn.textContent = "Check Updates"; }, 2600);
+    }
+  } catch (_) {
+    if (manual) {
+      btn.textContent = "Offline";
+      setTimeout(() => { btn.textContent = "Check Updates"; }, 2200);
+    }
+  } finally {
+    if (manual) {
+      btn.disabled = false;
+      if (btn.textContent === "Checking…") btn.textContent = "Check Updates";
+    }
+  }
+}
+
+document.getElementById("btn-check-update").onclick = () => checkForUpdates(true);
+document.getElementById("btn-dismiss-update").onclick = () => {
+  document.getElementById("update-banner").classList.add("hidden");
+};
+document.getElementById("btn-install-update").onclick = async () => {
+  if (!latestUpdateInfo || !latestUpdateInfo.download_url) return;
+  const btn = document.getElementById("btn-install-update");
+  const subEl = document.getElementById("update-banner-sub");
+  btn.disabled = true;
+  btn.textContent = "Downloading…";
+  subEl.textContent = `Downloading ${latestUpdateInfo.asset_name || "update"} from GitHub Releases…`;
+  try {
+    const res = await fetch("/api/update/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        download_url: latestUpdateInfo.download_url,
+        asset_name: latestUpdateInfo.asset_name,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Update download failed.");
+    subEl.textContent = data.message || "Update downloaded!";
+    btn.textContent = data.launched ? "Installer Opened ✓" : "Downloaded ✓";
+  } catch (err) {
+    subEl.textContent = err.message;
+    btn.disabled = false;
+    btn.textContent = "Retry Update";
+  }
+};
 
 // Source tabs
 document.querySelectorAll(".tab").forEach((btn) => {
@@ -815,6 +939,7 @@ function getAdvDefault(id) {
     case "person-name": return "";
     case "fps": return "30";
     case "basemap": return "sentinel";
+    case "outro-sec": return "14";
     case "start-from-home": return true;
     case "skip-home-photos": return true;
     case "include-partners": return false;
@@ -902,7 +1027,7 @@ document.getElementById("people-mode").onchange = (e) => {
   document.getElementById("person-name-wrap").classList.toggle("hidden", e.target.value !== "me");
   refreshAdvancedResetButtons();
 };
-["person-name", "fps", "basemap", "start-from-home", "skip-home-photos", "include-partners", "use-gpu-webgl", "use-nvenc"].forEach((id) => {
+["person-name", "fps", "basemap", "outro-sec", "start-from-home", "skip-home-photos", "include-partners", "use-gpu-webgl", "use-nvenc"].forEach((id) => {
   const el = document.getElementById(id);
   if (el) {
     el.addEventListener("input", refreshAdvancedResetButtons);
@@ -914,7 +1039,7 @@ document.querySelectorAll(".field-reset[data-reset-for]").forEach((btn) => {
 });
 document.getElementById("btn-reset-all-adv").onclick = () => {
   [
-    "detail-preset", "people-mode", "person-name", "fps", "basemap", "secondary-bases",
+    "detail-preset", "people-mode", "person-name", "fps", "basemap", "outro-sec", "secondary-bases",
     "start-from-home", "skip-home-photos", "include-partners", "use-gpu-webgl", "use-nvenc",
   ].forEach(resetSingleAdvanced);
 };
@@ -1502,8 +1627,9 @@ async function openLivePreview() {
   const resStr = document.getElementById("resolution").value || "1080x1920";
   const [rw, rh] = resStr.split("x").map((n) => parseInt(n, 10));
   const isPortrait = rh > rw;
-  const dur = Math.max(12, Math.min(180, parseFloat(document.getElementById("duration").value) || 40));
-  const outro = Math.min(11.0, Math.max(6.0, Math.round(dur * 0.30 * 10) / 10));
+  const dur = Math.max(12, Math.min(180, parseFloat(document.getElementById("duration").value) || 45));
+  const rawOutro = parseFloat(document.getElementById("outro-sec").value) || 14;
+  const outro = Math.min(30, Math.max(4, Math.min(rawOutro, Math.max(4, dur - 6.5))));
   const theme = document.getElementById("theme").value;
   const units = document.getElementById("units").value;
   const basemap = document.getElementById("basemap").value;
@@ -1608,6 +1734,7 @@ async function startVideoRender({ draft = false } = {}) {
       resolution: document.getElementById("resolution").value,
       fps: parseInt(document.getElementById("fps").value, 10) || 30,
       duration_sec: parseFloat(document.getElementById("duration").value),
+      outro_sec: parseFloat(document.getElementById("outro-sec").value) || 14,
       draft: Boolean(draft),
       output_dir: state.desktopMode ? (document.getElementById("output-dir").value.trim() || null) : null,
       use_nvenc: state.nvencAvailable ? document.getElementById("use-nvenc").checked : false,

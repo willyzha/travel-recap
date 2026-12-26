@@ -804,20 +804,17 @@ def start_render(job_id: str, req: RenderRequest) -> Dict[str, Any]:
     w_str, h_str = req.resolution.split("x", 1)
     req_w, req_h = int(w_str), int(h_str)
     is_draft = bool(req.draft)
+    cfg.duration_sec = req.duration_sec
+    cfg.intro_sec = 2.5
+    cfg.outro_sec = min(11.0, max(6.0, round(req.duration_sec * 0.30, 1)))
     if is_draft:
-        # Fast Draft MP4: compact 360p resolution @ 12 fps, <= 24s (~240-288 frames = single pass, ~25-45s)
+        # Fast Draft MP4: preserves exact final duration & pacing; reduces resolution (360p) & fps (12) for speed
         cfg.output_width, cfg.output_height = (360, 640) if req_h > req_w else (640, 360)
         cfg.fps = 12
-        cfg.duration_sec = min(req.duration_sec, 24.0)
-        cfg.intro_sec = 1.6
-        cfg.outro_sec = min(6.0, max(4.5, round(cfg.duration_sec * 0.27, 1)))
     else:
         cfg.output_width = req_w
         cfg.output_height = req_h
         cfg.fps = req.fps
-        cfg.duration_sec = req.duration_sec
-        cfg.intro_sec = 2.5
-        cfg.outro_sec = min(11.0, max(6.0, round(req.duration_sec * 0.30, 1)))
     cfg.theme = req.theme
     cfg.units = req.units
     cfg.basemap = req.basemap

@@ -126,8 +126,8 @@ body.theme-editorial #photo-card {
   position: absolute;
   z-index: 12;
   left: 50%;
-  bottom: clamp(148px, 11.2vh, 218px);
-  width: min(76vw, 760px);
+  bottom: clamp(168px, 12.6vh, 244px);
+  width: min(78vw, 790px);
   background: #f6f2ea;
   padding: clamp(12px, 1.5vmin, 18px) clamp(12px, 1.5vmin, 18px) clamp(16px, 2vmin, 26px);
   border-radius: 5px;
@@ -155,7 +155,7 @@ body.theme-editorial .photo-meta {
 
 body.theme-editorial .photo-city {
   font-family: var(--font-serif);
-  font-size: clamp(22px, 2.8vmin, 38px);
+  font-size: clamp(26px, 3.6vmin, 44px);
   font-weight: 700;
   letter-spacing: -0.015em;
   color: #181614;
@@ -166,11 +166,11 @@ body.theme-editorial .photo-city {
 
 body.theme-editorial .photo-sub {
   font-family: var(--font-editorial-sans);
-  font-size: clamp(12px, 1.25vmin, 17px);
-  font-weight: 500;
-  letter-spacing: 0.16em;
+  font-size: clamp(16px, 2.0vmin, 24px);
+  font-weight: 600;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #6b6358;
+  color: #5a5248;
   white-space: nowrap;
 }
 
@@ -180,7 +180,7 @@ body.theme-editorial #location-banner {
   z-index: 12;
   left: clamp(32px, 5.5vw, 68px);
   right: clamp(32px, 5.5vw, 68px);
-  bottom: clamp(146px, 11.2vh, 214px);
+  bottom: clamp(168px, 12.6vh, 244px);
   text-align: left;
   will-change: transform, opacity;
 }
@@ -190,13 +190,13 @@ body.theme-editorial .location-eyebrow {
   align-items: center;
   gap: 10px;
   font-family: var(--font-editorial-sans);
-  font-size: clamp(13px, 1.45vmin, 20px);
-  font-weight: 500;
-  letter-spacing: 0.24em;
+  font-size: clamp(18px, 2.2vmin, 26px);
+  font-weight: 600;
+  letter-spacing: 0.20em;
   text-transform: uppercase;
-  color: rgba(246, 240, 228, 0.84);
+  color: rgba(246, 240, 228, 0.90);
   margin-bottom: 10px;
-  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.78);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.82);
 }
 
 body.theme-editorial .location-dot {
@@ -238,9 +238,9 @@ body.theme-editorial .location-region {
 /* Editorial Hairline Footer */
 body.theme-editorial #timeline-bar {
   position: absolute;
-  left: clamp(32px, 5.5vw, 68px);
-  right: clamp(32px, 5.5vw, 68px);
-  bottom: clamp(30px, 3.4vh, 62px);
+  left: clamp(28px, 5vw, 64px);
+  right: clamp(28px, 5vw, 64px);
+  bottom: clamp(28px, 3.2vh, 58px);
   z-index: 10;
 }
 
@@ -248,53 +248,57 @@ body.theme-editorial .footer-meta {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  margin-bottom: 12px;
-  color: rgba(248, 243, 232, 0.88);
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.82);
+  margin-bottom: 14px;
+  color: rgba(248, 243, 232, 0.94);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.88);
 }
 
 body.theme-editorial .footer-title {
-  font-size: clamp(12px, 1.3vmin, 17px);
-  font-weight: 500;
-  letter-spacing: 0.22em;
+  font-size: clamp(16px, 2.2vmin, 26px);
+  font-weight: 600;
+  letter-spacing: 0.18em;
   text-transform: uppercase;
-  color: rgba(248, 243, 232, 0.78);
+  color: rgba(248, 243, 232, 0.88);
 }
 
 body.theme-editorial .footer-odometer {
-  font-size: clamp(17px, 1.9vmin, 25px);
+  font-size: clamp(22px, 3.1vmin, 38px);
   font-weight: 700;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
 }
 
 body.theme-editorial .total-unit {
   font-size: 0.68em;
-  font-weight: 400;
-  opacity: 0.74;
+  font-weight: 500;
+  opacity: 0.82;
 }
 
 body.theme-editorial .timeline-track {
   width: 100%;
-  height: 2px;
-  background: rgba(248, 243, 232, 0.26);
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(248, 243, 232, 0.30);
   overflow: hidden;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
 }
 
 body.theme-editorial .timeline-fill {
   width: 0%;
   height: 100%;
+  border-radius: 99px;
   background: var(--ink-cream);
 }
 
 body.theme-editorial .timeline-months {
-  margin-top: 10px;
+  margin-top: 12px;
   display: flex;
   justify-content: space-between;
-  font-size: clamp(9px, 0.95vmin, 13px);
-  font-weight: 500;
-  letter-spacing: 0.14em;
-  color: var(--ink-cream-muted);
+  font-size: clamp(12px, 1.75vmin, 21px);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: rgba(248, 243, 232, 0.78);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
 }
 
 /* Editorial Intro Card */
@@ -410,37 +414,37 @@ body.theme-editorial .outro-rule {
 
 body.theme-editorial .stat-value {
   font-family: var(--font-serif);
-  font-size: clamp(30px, 4.2vmin, 50px);
+  font-size: clamp(32px, 4.6vmin, 54px);
   font-weight: 700;
   color: var(--ink-cream);
   font-variant-numeric: tabular-nums;
 }
 
 body.theme-editorial .stat-label {
-  margin-top: 5px;
+  margin-top: 6px;
   font-family: var(--font-editorial-sans);
-  font-size: clamp(10px, 1.05vmin, 13px);
-  font-weight: 500;
-  letter-spacing: 0.18em;
+  font-size: clamp(13px, 1.7vmin, 20px);
+  font-weight: 600;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: var(--ink-cream-muted);
+  color: rgba(248, 243, 232, 0.76);
 }
 
 body.theme-editorial .stat-furthest-city {
   margin-top: 6px;
   font-family: var(--font-serif);
-  font-size: clamp(24px, 3.2vmin, 40px);
+  font-size: clamp(28px, 3.8vmin, 46px);
   font-weight: 700;
   color: var(--ink-cream);
 }
 
 body.theme-editorial .stat-furthest-dist {
-  margin-top: 4px;
+  margin-top: 5px;
   font-family: var(--font-editorial-sans);
-  font-size: clamp(13px, 1.45vmin, 18px);
-  font-weight: 500;
-  letter-spacing: 0.08em;
-  color: #e8a47c;
+  font-size: clamp(16px, 2.1vmin, 25px);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: #f0ab82;
 }
 
 /* ============================================================================
@@ -476,8 +480,8 @@ body.theme-apple #photo-card {
   position: absolute;
   z-index: 12;
   left: 50%;
-  bottom: clamp(144px, 11vh, 212px);
-  width: min(80vw, 800px);
+  bottom: clamp(168px, 12.6vh, 244px);
+  width: min(80vw, 810px);
   background: transparent;
   padding: 0;
   transform-origin: center bottom;
@@ -503,7 +507,7 @@ body.theme-apple .photo-meta {
 }
 
 body.theme-apple .photo-city {
-  font-size: clamp(22px, 2.7vmin, 36px);
+  font-size: clamp(26px, 3.5vmin, 42px);
   font-weight: 700;
   letter-spacing: -0.03em;
   color: #ffffff;
@@ -514,9 +518,9 @@ body.theme-apple .photo-city {
 }
 
 body.theme-apple .photo-sub {
-  font-size: clamp(14px, 1.45vmin, 19px);
-  font-weight: 500;
-  color: rgba(255, 255, 255, 0.72);
+  font-size: clamp(17px, 2.1vmin, 25px);
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.84);
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.78);
   white-space: nowrap;
 }
@@ -527,7 +531,7 @@ body.theme-apple #location-banner {
   z-index: 12;
   left: clamp(32px, 5.5vw, 68px);
   right: clamp(32px, 5.5vw, 68px);
-  bottom: clamp(148px, 11.4vh, 214px);
+  bottom: clamp(168px, 12.6vh, 244px);
   text-align: center;
   will-change: transform, opacity;
 }
@@ -537,13 +541,13 @@ body.theme-apple .location-eyebrow {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  font-size: clamp(13px, 1.4vmin, 18px);
+  font-size: clamp(18px, 2.2vmin, 26px);
   font-weight: 600;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.70);
+  color: rgba(255, 255, 255, 0.84);
   margin-bottom: 10px;
-  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.68);
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.74);
 }
 
 body.theme-apple .location-dot {
@@ -571,9 +575,9 @@ body.theme-apple .location-region {
 /* Apple Razor-Thin Footer */
 body.theme-apple #timeline-bar {
   position: absolute;
-  left: clamp(32px, 5.5vw, 68px);
-  right: clamp(32px, 5.5vw, 68px);
-  bottom: clamp(30px, 3.4vh, 62px);
+  left: clamp(28px, 5vw, 64px);
+  right: clamp(28px, 5vw, 64px);
+  bottom: clamp(28px, 3.2vh, 58px);
   z-index: 10;
 }
 
@@ -581,20 +585,20 @@ body.theme-apple .footer-meta {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  margin-bottom: 12px;
-  color: rgba(255, 255, 255, 0.88);
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.78);
+  margin-bottom: 14px;
+  color: rgba(255, 255, 255, 0.94);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.86);
 }
 
 body.theme-apple .footer-title {
-  font-size: clamp(12px, 1.3vmin, 17px);
-  font-weight: 600;
+  font-size: clamp(16px, 2.2vmin, 26px);
+  font-weight: 700;
   letter-spacing: 0.06em;
-  color: rgba(255, 255, 255, 0.66);
+  color: rgba(255, 255, 255, 0.84);
 }
 
 body.theme-apple .footer-odometer {
-  font-size: clamp(17px, 1.9vmin, 25px);
+  font-size: clamp(22px, 3.1vmin, 38px);
   font-weight: 700;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
@@ -602,16 +606,17 @@ body.theme-apple .footer-odometer {
 
 body.theme-apple .total-unit {
   font-size: 0.68em;
-  font-weight: 500;
-  opacity: 0.66;
+  font-weight: 600;
+  opacity: 0.78;
 }
 
 body.theme-apple .timeline-track {
   width: 100%;
-  height: 3px;
+  height: 5px;
   border-radius: 99px;
-  background: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.28);
   overflow: hidden;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
 }
 
 body.theme-apple .timeline-fill {
@@ -622,13 +627,14 @@ body.theme-apple .timeline-fill {
 }
 
 body.theme-apple .timeline-months {
-  margin-top: 10px;
+  margin-top: 12px;
   display: flex;
   justify-content: space-between;
-  font-size: clamp(9px, 0.95vmin, 13px);
+  font-size: clamp(12px, 1.75vmin, 21px);
   font-weight: 600;
-  letter-spacing: 0.08em;
-  color: rgba(255, 255, 255, 0.48);
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.74);
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.84);
 }
 
 /* Apple Intro Card */
@@ -735,7 +741,7 @@ body.theme-apple .outro-rule {
 }
 
 body.theme-apple .stat-value {
-  font-size: clamp(30px, 4.2vmin, 50px);
+  font-size: clamp(32px, 4.6vmin, 54px);
   font-weight: 800;
   letter-spacing: -0.03em;
   color: #ffffff;
@@ -743,27 +749,27 @@ body.theme-apple .stat-value {
 }
 
 body.theme-apple .stat-label {
-  margin-top: 5px;
-  font-size: clamp(10px, 1.05vmin, 13px);
+  margin-top: 6px;
+  font-size: clamp(13px, 1.7vmin, 20px);
   font-weight: 600;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.10em;
   text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.56);
+  color: rgba(255, 255, 255, 0.72);
 }
 
 body.theme-apple .stat-furthest-city {
   margin-top: 6px;
-  font-size: clamp(24px, 3.2vmin, 40px);
+  font-size: clamp(28px, 3.8vmin, 46px);
   font-weight: 800;
   letter-spacing: -0.03em;
   color: #ffffff;
 }
 
 body.theme-apple .stat-furthest-dist {
-  margin-top: 4px;
-  font-size: clamp(13px, 1.45vmin, 18px);
+  margin-top: 5px;
+  font-size: clamp(16px, 2.1vmin, 25px);
   font-weight: 600;
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.84);
 }
 
 /* ============================================================================
@@ -827,17 +833,17 @@ body.theme-apple .stat-furthest-dist {
   body.theme-apple #photo-card {
     left: auto;
     right: clamp(36px, 4vw, 72px);
-    bottom: clamp(128px, 13vh, 168px);
-    width: min(33vw, 490px);
+    bottom: clamp(148px, 15vh, 194px);
+    width: min(35vw, 560px);
   }
 
   body.theme-editorial #location-banner {
-    bottom: clamp(128px, 13vh, 168px);
+    bottom: clamp(148px, 15vh, 194px);
     max-width: 62vw;
   }
 
   body.theme-apple #location-banner {
-    bottom: clamp(128px, 13vh, 168px);
+    bottom: clamp(148px, 15vh, 194px);
   }
 
   #outro-card {

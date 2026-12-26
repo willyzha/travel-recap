@@ -703,6 +703,32 @@
       return base * zoomScale;
     }
 
+    function computePhotoFramePadding(weight, isPortrait) {
+      // Shift destination pin cleanly into the open map space not occupied by the photo card:
+      // Portrait: photo occupies bottom ~46% -> center pin in upper open half (padding.bottom)
+      // Landscape: photo occupies right ~38% -> center pin in open left two-thirds (padding.right)
+      const k = clamp(weight, 0, 1);
+      if (k <= 0.001) return { top: 0, bottom: 0, left: 0, right: 0 };
+      if (isPortrait) {
+        return {
+          top: 0,
+          bottom: Math.round(window.innerHeight * 0.46 * k),
+          left: 0,
+          right: 0,
+        };
+      }
+      return {
+        top: 0,
+        bottom: Math.round(window.innerHeight * 0.08 * k),
+        left: 0,
+        right: Math.round(window.innerWidth * 0.37 * k),
+      };
+    }
+
+    function stopHasVisiblePhoto(stop) {
+      return Boolean(stop && !stop.skip_photo && preloadedImages.has(stop.index));
+    }
+
     function computeStopZoom(stop, isPortrait) {
       const hasPhoto = Boolean(!stop.skip_photo && preloadedImages.has(stop.index));
       const isMapOnlyDest = Boolean(mapOnlyMode && stop.index > 0 && !stop.is_home_base);
@@ -893,6 +919,19 @@
       const maxJumpPx = Math.max(w, h) * 0.45;
       arcCtx.clearRect(0, 0, w, h);
 
+      const hasContent =
+        (state.drawnLegs && state.drawnLegs.length > 0) ||
+        (state.showPins && state.visitedStops && state.visitedStops.length > 0) ||
+        Boolean(state.activeTravel);
+      if (!hasContent) {
+        // Force Skia/Chromium compositor to flush the clear and hide layer so stale warmup pixels never linger
+        arcCtx.fillStyle = "rgba(0, 0, 0, 0)";
+        arcCtx.fillRect(0, 0, 1, 1);
+        arcCanvas.style.visibility = "hidden";
+        return;
+      }
+      arcCanvas.style.visibility = "visible";
+
       const center = map.getCenter();
       const curZoom = map.getZoom();
       const centerVec = lonLatToVec3(center.lng, center.lat);
@@ -1061,14 +1100,15 @@
           }
 
           // Clean cartographic pin dot
+          const uiScale = clamp(Math.min(w, h) / 720, 0.88, 1.8);
           arcCtx.save();
           arcCtx.beginPath();
-          arcCtx.arc(sp.x, sp.y, isCurrent ? 6.5 : 4.2, 0, Math.PI * 2);
+          arcCtx.arc(sp.x, sp.y, isCurrent ? 7.5 : 5.0, 0, Math.PI * 2);
           arcCtx.fillStyle = stop.is_home_base
             ? (IS_EDITORIAL ? "#f3d59c" : "#ffffff")
             : (IS_EDITORIAL ? "#fbf7ef" : "#ffffff");
           arcCtx.fill();
-          arcCtx.lineWidth = 2.0;
+          arcCtx.lineWidth = 2.2;
           arcCtx.strokeStyle = "rgba(10, 12, 16, 0.88)";
           arcCtx.stroke();
           arcCtx.restore();
@@ -1076,19 +1116,21 @@
           // Direct cartographic uppercase city text with dark ink halo & collision avoidance in full-globe overview
           if (isCurrent || state.showAllLabels) {
             const text = (stop.city || stop.label || "").toUpperCase();
+            const activePx = Math.round(21 * uiScale);
+            const overviewPx = Math.round(14.5 * uiScale);
             arcCtx.save();
             arcCtx.font = isCurrent
-              ? `700 17px ${labelFontFamily}`
-              : `600 12px ${labelFontFamily}`;
+              ? `700 ${activePx}px ${labelFontFamily}`
+              : `600 ${overviewPx}px ${labelFontFamily}`;
             if ("letterSpacing" in arcCtx) {
-              arcCtx.letterSpacing = isCurrent ? "0.14em" : "0.12em";
+              arcCtx.letterSpacing = isCurrent ? "0.12em" : "0.10em";
             }
-            const tw = arcCtx.measureText(text).width + 10;
-            const th = isCurrent ? 22 : 17;
+            const tw = arcCtx.measureText(text).width + 12;
+            const th = isCurrent ? activePx + 6 : overviewPx + 6;
             // Flip label to left of pin if too close to right viewport edge
-            const flipLeft = sp.x + 14 + tw > w - 16;
-            const tx = flipLeft ? (sp.x - 14 - tw + 10) : (sp.x + 14);
-            const box = { x0: tx - 4, y0: sp.y - th * 0.55, x1: tx + tw, y1: sp.y + th * 0.55 };
+            const flipLeft = sp.x + 15 + tw > w - 18;
+            const tx = flipLeft ? (sp.x - 15 - tw + 12) : (sp.x + 15);
+            const box = { x0: tx - 5, y0: sp.y - th * 0.55, x1: tx + tw, y1: sp.y + th * 0.55 };
             const collides = !isCurrent && placedLabelBoxes.some(
               (b) => !(box.x1 < b.x0 || box.x0 > b.x1 || box.y1 < b.y0 || box.y0 > b.y1)
             );
@@ -1096,13 +1138,13 @@
               placedLabelBoxes.push(box);
               arcCtx.textBaseline = "middle";
               arcCtx.lineJoin = "round";
-              arcCtx.lineWidth = isCurrent ? 4.8 : 3.6;
-              arcCtx.strokeStyle = "rgba(8, 10, 14, 0.84)";
+              arcCtx.lineWidth = isCurrent ? 5.6 : 4.2;
+              arcCtx.strokeStyle = "rgba(8, 10, 14, 0.88)";
               arcCtx.strokeText(text, tx, sp.y + 0.5);
 
               arcCtx.fillStyle = isCurrent
                 ? (IS_EDITORIAL ? "#fbf7ef" : "#ffffff")
-                : (IS_EDITORIAL ? "rgba(248, 243, 232, 0.86)" : "rgba(255, 255, 255, 0.82)");
+                : (IS_EDITORIAL ? "rgba(248, 243, 232, 0.90)" : "rgba(255, 255, 255, 0.88)");
               arcCtx.fillText(text, tx, sp.y + 0.5);
             }
             arcCtx.restore();
@@ -1240,19 +1282,28 @@
         const targetOutroZoom = computeOutroZoom(isPortrait);
 
         // Shift globe cleanly into the bottom pane (Portrait) or right pane (Landscape) with balanced margins
-        const outroPadding = isPortrait
+        // Also smoothly transition from any photo-stop padding on the final stop so there's zero jump into outro!
+        const lastHasPhoto = stopHasVisiblePhoto(lastStop);
+        const startPad = computePhotoFramePadding(lastHasPhoto ? 1 : 0, isPortrait);
+        const endPad = isPortrait
           ? {
-              top: Math.round(window.innerHeight * 0.37 * pullU),
-              bottom: Math.round(window.innerHeight * 0.05 * pullU),
+              top: Math.round(window.innerHeight * 0.39),
+              bottom: Math.round(window.innerHeight * 0.04),
               left: 0,
               right: 0,
             }
           : {
-              top: Math.round(window.innerHeight * 0.04 * pullU),
-              bottom: Math.round(window.innerHeight * 0.04 * pullU),
-              left: Math.round(window.innerWidth * 0.41 * pullU),
-              right: Math.round(window.innerWidth * 0.04 * pullU),
+              top: Math.round(window.innerHeight * 0.04),
+              bottom: Math.round(window.innerHeight * 0.04),
+              left: Math.round(window.innerWidth * 0.42),
+              right: Math.round(window.innerWidth * 0.04),
             };
+        const outroPadding = {
+          top: Math.round(lerp(startPad.top, endPad.top, pullU)),
+          bottom: Math.round(lerp(startPad.bottom, endPad.bottom, pullU)),
+          left: Math.round(lerp(startPad.left, endPad.left, pullU)),
+          right: Math.round(lerp(startPad.right, endPad.right, pullU)),
+        };
 
         map.jumpTo({
           center: [orbitLon, camLL[1]],
@@ -1306,12 +1357,13 @@
           const baseZoom = computeStopZoom(stop, isPortrait);
           const isSpotlight = Boolean(activeSeg.hasPhoto || activeSeg.isDestinationSpotlight);
           const zoomPulse = isSpotlight ? Math.sin(Math.PI * u) * 0.16 : 0;
+          const dwellPad = computePhotoFramePadding(activeSeg.hasPhoto ? 1 : 0, isPortrait);
           map.jumpTo({
             center: [stop.lon, stop.lat],
             zoom: baseZoom + zoomPulse,
             pitch: isSpotlight ? 34 : 32,
             bearing: computeSteadyBearing(t),
-            padding: { top: 0, bottom: 0, left: 0, right: 0 },
+            padding: dwellPad,
           });
 
           // Quiet odometer only — no jittery A -> B text churn!
@@ -1385,12 +1437,18 @@
             : activeSeg.mode === "train"
               ? lerp(34, 39, Math.sin(Math.PI * u))
               : lerp(33, 25, Math.sin(Math.PI * u));
+          // Smoothly ease map padding out of a departing photo stop and into an arriving photo stop
+          const fromHasPhoto = stopHasVisiblePhoto(activeSeg.fromStop);
+          const toHasPhoto = stopHasVisiblePhoto(activeSeg.toStop);
+          const departPadWeight = fromHasPhoto ? (1 - easeInOutCubic(clamp(rawU / 0.36, 0, 1))) : 0;
+          const arrivePadWeight = toHasPhoto ? easeInOutCubic(clamp((rawU - 0.62) / 0.38, 0, 1)) : 0;
+          const travelPad = computePhotoFramePadding(Math.max(departPadWeight, arrivePadWeight), isPortrait);
           map.jumpTo({
             center: currLL,
             zoom: camZoom,
             pitch: camPitch,
             bearing: computeSteadyBearing(t),
-            padding: { top: 0, bottom: 0, left: 0, right: 0 },
+            padding: travelPad,
           });
 
           const liveKm = lerp(activeSeg.cumKmStart, activeSeg.cumKmEnd, u);

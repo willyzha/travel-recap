@@ -1115,12 +1115,15 @@ function renderStopsTable(tripData) {
   const factor = units === "mi" ? 0.621371192 : 1;
   const distDisp = Math.round((sum.total_km || 0) * factor).toLocaleString("en-US");
   const stopCount = (tripData.stops || []).length;
-  const trainsTxt = sum.total_trains ? ` · ${pluralize(sum.total_trains, "train", "trains")}` : "";
-  document.getElementById("summary-line").textContent =
-    `${pluralize(stopCount, "stop", "stops")} · ${distDisp} ${units} · ` +
-    `${pluralize(sum.total_flights || 0, "flight", "flights")} · ` +
-    `${pluralize(sum.total_drives || 0, "roadtrip", "roadtrips")}${trainsTxt} · ` +
-    `${pluralize(sum.unique_cities || 0, "city", "cities")}`;
+  const parts = [
+    pluralize(stopCount, "stop", "stops"),
+    `${distDisp} ${units}`,
+  ];
+  if (sum.total_flights) parts.push(pluralize(sum.total_flights, "flight", "flights"));
+  if (sum.total_drives) parts.push(pluralize(sum.total_drives, "roadtrip", "roadtrips"));
+  if (sum.total_trains) parts.push(pluralize(sum.total_trains, "train", "trains"));
+  parts.push(pluralize(sum.unique_cities || 0, "city", "cities"));
+  document.getElementById("summary-line").textContent = parts.join(" · ");
 
   const tbody = document.getElementById("stops-body");
   tbody.innerHTML = "";

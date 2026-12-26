@@ -672,7 +672,9 @@
     const elOutroInner = elOutroCard.querySelector(".outro-inner");
     const elStatsGrid = document.getElementById("stats-grid");
     const elStatKm = document.getElementById("stat-km");
+    const elStatBoxFlights = document.getElementById("stat-box-flights");
     const elStatFlights = document.getElementById("stat-flights");
+    const elStatBoxDrives = document.getElementById("stat-box-drives");
     const elStatDrives = document.getElementById("stat-drives");
     const elStatBoxTrains = document.getElementById("stat-box-trains");
     const elStatTrains = document.getElementById("stat-trains");
@@ -684,7 +686,7 @@
     const elStatFurthestCity = document.getElementById("stat-furthest-city");
     const elStatFurthestDist = document.getElementById("stat-furthest-dist");
 
-    // Set singular/plural labels cleanly from final totals so labels never flicker during count-up
+    // Set singular/plural labels & hide any transport mode with 0 legs so the grid reflows cleanly
     const finalFlights = summary.total_flights || 0;
     const finalDrives = summary.total_drives || 0;
     const finalTrains = summary.total_trains || 0;
@@ -693,6 +695,17 @@
     if (elLabelDrives) elLabelDrives.textContent = finalDrives === 1 ? "Roadtrip" : "Roadtrips";
     if (elLabelTrains) elLabelTrains.textContent = finalTrains === 1 ? "Train" : "Trains";
     if (elLabelCities) elLabelCities.textContent = finalCities === 1 ? "Unique City" : "Unique Cities";
+
+    if (elStatBoxFlights) elStatBoxFlights.classList.toggle("is-empty", finalFlights <= 0);
+    if (elStatBoxDrives) elStatBoxDrives.classList.toggle("is-empty", finalDrives <= 0);
+    if (elStatBoxTrains) elStatBoxTrains.classList.toggle("is-empty", finalTrains <= 0);
+    const visibleStatCols =
+      (finalFlights > 0 ? 1 : 0) +
+      (finalDrives > 0 ? 1 : 0) +
+      (finalTrains > 0 ? 1 : 0) +
+      1;
+    elStatsGrid.style.setProperty("--stat-cols", String(visibleStatCols));
+    elStatsGrid.dataset.statCols = String(visibleStatCols);
 
     let currentPhotoSrc = "";
 
@@ -1254,18 +1267,16 @@
         }
 
         elStatKm.textContent = Math.round((summary.total_km || 0) * distFactor * countU).toLocaleString("en-US");
-        elStatFlights.textContent = Math.round((summary.total_flights || 0) * countU).toLocaleString("en-US");
-        elStatDrives.textContent = Math.round((summary.total_drives || 0) * countU).toLocaleString("en-US");
-        const totalTrains = summary.total_trains || 0;
-        if (totalTrains > 0) {
-          elStatBoxTrains.classList.remove("is-empty");
-          elStatsGrid.classList.add("has-trains");
-          elStatTrains.textContent = Math.round(totalTrains * countU).toLocaleString("en-US");
-        } else {
-          elStatBoxTrains.classList.add("is-empty");
-          elStatsGrid.classList.remove("has-trains");
+        if (finalFlights > 0) {
+          elStatFlights.textContent = Math.round(finalFlights * countU).toLocaleString("en-US");
         }
-        elStatCities.textContent = Math.round((summary.unique_cities || 0) * countU).toLocaleString("en-US");
+        if (finalDrives > 0) {
+          elStatDrives.textContent = Math.round(finalDrives * countU).toLocaleString("en-US");
+        }
+        if (finalTrains > 0) {
+          elStatTrains.textContent = Math.round(finalTrains * countU).toLocaleString("en-US");
+        }
+        elStatCities.textContent = Math.round(finalCities * countU).toLocaleString("en-US");
 
         const furthest = summary.furthest_stop || { city: "—", distance_km: 0 };
         elStatFurthestCity.textContent = furthest.city || "—";

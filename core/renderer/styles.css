@@ -815,12 +815,8 @@ body.theme-apple .stat-furthest-dist {
 
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(var(--stat-cols, 3), 1fr);
   gap: clamp(10px, 1.8vmin, 24px);
-}
-
-.stats-grid.has-trains {
-  grid-template-columns: repeat(4, 1fr);
 }
 
 .stat-box {
@@ -879,7 +875,7 @@ body.theme-apple .stat-furthest-dist {
     padding: 0;
   }
 
-  .stats-grid.has-trains {
+  .stats-grid[data-stat-cols="4"] {
     grid-template-columns: repeat(2, 1fr);
     row-gap: 18px;
   }

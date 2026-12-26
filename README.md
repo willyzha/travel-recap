@@ -5,7 +5,7 @@
 <h1 align="center">Travel Recap</h1>
 
 <p align="center">
-  Turn a year of travel photos into a smooth 3D globe video — right on your own computer or home server, with no subscriptions and no cloud uploads.
+  Turn a year of travel photos into a 3D globe video — right on your own computer, with no subscriptions and no cloud uploads.
 </p>
 
 <p align="center">
@@ -15,49 +15,102 @@
   <a href="https://github.com/willyzha/travel-recap/releases/latest">All Releases</a>
 </p>
 
-![Travel Recap Themes Preview — Documentary Editorial and Ultra-Minimal Apple in Map-Only and Photo Modes](docs/preview.jpg)
+---
 
-## What It Does
+## Example Output
 
-- **Works with your photos as they are** — Point it at any local folder of photos (JPG, PNG, WEBP, iPhone HEIC) or sign in to a self-hosted [Immich](https://immich.app) server.
-- **Builds your year automatically** — Reads GPS locations and dates from your photos to group trips in chronological order, filter out everyday local photos, and name cities worldwide offline.
-- **Distinct flights, roadtrips, and trains** — Draws curved arcs for flights, follows real highways for roadtrips, and tracks high-speed rail corridors across the globe.
-- **Two visual styles** — Choose between **Documentary Editorial** (serif headlines, warm film grain, print-style photo frames) and **Ultra-Minimal Apple** (clean geometric sans, borderless photos).
-- **Photos or map-only** — Showcase a highlight photo at each destination, or turn photos off to render a clean globe-and-locations video.
-- **Edit before you render** — Fine-tune trip sensitivity in Advanced Options, insert, remove, reorder, or rename stops, switch any leg between flight, roadtrip, or train, swap or upload custom highlight photos, and toggle between **km** and **miles**.
-- **Private by default** — Everything runs locally and saves an MP4 straight to your computer (or downloads in your browser). Nothing is uploaded unless you explicitly choose to save a copy back to Immich.
+<p align="center">
+  <img src="docs/demo.webp" alt="Travel Recap 3D globe animation preview showing flights, roadtrips, trains, and rotating final summary" width="760" />
+</p>
+
+<p align="center">
+  <sub>Rendered with Travel Recap (built-in demo trips) · <a href="docs/sample-travel-recap.mp4">Download full 30 fps MP4 sample (5.2 MB)</a></sub>
+</p>
 
 ---
 
-## Get Started
+## Download & Install
 
-### Desktop App (macOS, Windows, Linux)
-Direct downloads for the [**latest release**](https://github.com/willyzha/travel-recap/releases/latest):
+Grab the [**latest release**](https://github.com/willyzha/travel-recap/releases/latest) for your computer — no Python or extra tools required:
 
-| Platform | Download | Notes |
+| Platform | Download | Setup Notes |
 |---|---|---|
-| **Windows (x64)** | [TravelRecap-windows-x86_64-setup.exe](https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-windows-x86_64-setup.exe) | Installer — or [portable `.zip`](https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-windows-x86_64.zip) |
-| **macOS (Apple Silicon)** | [TravelRecap-macos-arm64.dmg](https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-macos-arm64.dmg) | Drag to Applications *(first launch on macOS 15+: System Settings → Privacy & Security → **Open Anyway**, or run `xattr -cr /Applications/TravelRecap.app`)* |
-| **Linux (x64)** | [TravelRecap-linux-x86_64.tar.gz](https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-linux-x86_64.tar.gz) | Extract and run `./TravelRecap` |
+| **Windows (x64)** | [**TravelRecap-windows-x86_64-setup.exe**](https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-windows-x86_64-setup.exe) | Standard installer — or download the [**portable `.zip`**](https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-windows-x86_64.zip). If Windows SmartScreen appears, click **More info → Run anyway**. |
+| **macOS (Apple Silicon)** | [**TravelRecap-macos-arm64.dmg**](https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-macos-arm64.dmg) | Drag **TravelRecap** to Applications. On first launch (macOS 15+), open **System Settings → Privacy & Security → Open Anyway** *(or run `xattr -cr /Applications/TravelRecap.app` in Terminal)*. |
+| **Linux (x64)** | [**TravelRecap-linux-x86_64.tar.gz**](https://github.com/willyzha/travel-recap/releases/latest/download/TravelRecap-linux-x86_64.tar.gz) | Extract the archive and run `./TravelRecap`. |
 
-Open the app, pick your photo folder (or sign in to Immich), review and refine your stops, and export your MP4.
+---
 
-### Self-Hosted Web App (Docker)
-Run a browser interface for yourself or your family:
+## How to Use It
+
+Travel Recap walks you through three quick steps:
+
+### 1. Choose Your Photos & Style
+- **Local Photo Folder:** Click **Browse…** and pick any folder of photos on your computer (supports `JPG`, `PNG`, `WEBP`, and iPhone `HEIC`). Travel Recap reads the GPS location and date straight from your photos.
+- **Immich Server:** Switch to the **Immich Server** tab, enter your server URL, and sign in with your email & password (or an API key). Only lightweight map coordinates and thumbnails are fetched — original files are never downloaded.
+- **Just want to try it?** Pick the **Demo Trips** tab to see a full run without connecting any photos.
+- Pick your **Year**, **Title**, **Style**, **Units** (`km` or `mi`), **Aspect Ratio** (`9:16 Vertical` for Reels/Stories or `16:9 Horizontal` for TV/YouTube), and click **Scan Trips →**.
+
+> **Tip — Fine-tuning in Advanced Options:**
+> Open **Advanced Options** if you want to adjust how trips are grouped:
+> - **Trip Detail Preset:** Switch between **Major Trips** (default — focuses on flights & longer roadtrips), **Balanced** (includes weekend trips), or **Detailed** (includes day trips).
+> - **Secondary Home Base / Frequent Hub:** Split your time between two cities? Add your second city here so its suburbs stay grouped cleanly.
+> - **Photo Subject Filter:** Choose between any photo, scenic landscape-only photos, or photos with a specific person (Immich).
+> - Every advanced option has its own **↺ Reset** button if you want to go back to defaults.
+
+### 2. Review & Refine Your Stops
+Auto-detection gets you ~90% of the way there, and Step 2 lets you polish the final 10%:
+- **Rename stops** — e.g., change a nearby town name to a National Park or landmark.
+- **Switch transit mode** — change any leg between **Flight**, **Roadtrip**, or **Train**.
+- **Insert, reorder, or remove stops** — click **+ Add Stop** (or `+` on any row) to insert a missing city with offline search, use `▲` / `▼` to reorder, or `×` to remove a stop.
+- **Change or upload photos** — click any stop's thumbnail (or **Change**) to pick a different photo from that trip, upload a custom photo from your computer, or skip the photo for that stop.
+
+### 3. Generate & Save Your Video
+- Click **Generate Video →** to render your MP4 (uses your computer's GPU for the 3D globe automatically when available, and you can click **Cancel Render** anytime).
+- Once finished, preview your video right inside the app, click **Show in Folder** or **Download MP4** to save it, or optionally click **Save Copy to My Immich** if you signed in with Immich.
+
+---
+
+## Visual Styles & Modes
+
+Choose between **Documentary Editorial** (serif typography, subtle film grain, print-style photo cards) and **Ultra-Minimal Apple** (modern geometric sans, borderless photos) — with either **Highlight Photos** or **Map-Only** locations, ending on a split-screen summary with a slow 360° rotating globe showing every path you took.
+
+![Travel Recap Themes Preview — Documentary Editorial and Ultra-Minimal Apple in Map-Only and Photo Modes](docs/preview.jpg)
+
+---
+
+## Privacy First
+
+- **Runs 100% locally:** Your photos, GPS history, and videos never get uploaded to any third-party service.
+- **Offline city naming:** City names are resolved locally on your computer with zero external geocoding API calls.
+- **No accidental uploads:** Finished videos are saved straight to your chosen folder (or browser download). Immich upload only happens if you explicitly click it.
+
+---
+
+## Self-Hosting & Command Line (Advanced)
+
+<details>
+<summary><strong>Run as a Self-Hosted Web App (Docker)</strong></summary>
+
+Host Travel Recap on your home server so anyone in your family can generate their own recap from a browser (supports NVIDIA GPU `h264_nvenc` or CPU encoding):
 
 ```bash
 cd web
 docker compose up -d
 ```
 
-Then open `http://localhost:8080`. Supports both NVIDIA GPU acceleration (`h264_nvenc`) and CPU encoding.
+Then open `http://localhost:8080`.
 
-### Command Line
+</details>
+
+<details>
+<summary><strong>Run from the Command Line (Python)</strong></summary>
+
 ```bash
 uv venv .venv
 uv pip install --python .venv/bin/python -r requirements.txt
 
-# Preview your detected trips from a local photo folder
+# Preview detected trips from a local photo folder
 ./run.sh --folder ~/Pictures/2026 --year 2026 --auto-home --dry-run
 
 # Render a vertical 30 fps MP4 to ./output/
@@ -67,20 +120,14 @@ uv pip install --python .venv/bin/python -r requirements.txt
 ./run.sh --folder ~/Pictures/2026 --year 2026 --no-photos --theme apple --units mi --duration 35
 ```
 
-Common flags: `--source local|immich|demo`, `--year`, `--title`, `--theme editorial|apple`, `--units km|mi`, `--no-photos`, `--resolution 1080x1920|1920x1080`, `--duration`, `--itinerary <file.json>`, `--output <path>`.
+Common flags: `--source local|immich|demo`, `--year`, `--title`, `--theme editorial|apple`, `--units km|mi`, `--no-photos`, `--resolution 1080x1920|1920x1080`, `--fps 30|60`, `--duration`, `--itinerary <file.json>`, `--output <path>`.
+
+Run the test suite with `.venv/bin/pytest -v`.
+
+</details>
 
 ---
 
-## Project Layout & Tests
-
-- `core/` — Clustering, offline geocoding, MapLibre 3D globe scene, and video encoder
-- `web/` — FastAPI web app, browser UI, and Docker setup
-- `desktop/` — Native desktop wrapper and installer build scripts
-
-Run the test suite with:
-```bash
-.venv/bin/pytest -v
-```
-
 ## License
+
 MIT — see [LICENSE](LICENSE).

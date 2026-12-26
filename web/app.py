@@ -802,6 +802,7 @@ def start_render(job_id: str, req: RenderRequest) -> Dict[str, Any]:
     cfg.output_height = int(h_str)
     cfg.fps = req.fps
     cfg.duration_sec = req.duration_sec
+    cfg.outro_sec = min(11.0, max(6.0, round(req.duration_sec * 0.30, 1)))
     cfg.theme = req.theme
     cfg.units = req.units
     cfg.show_photos = req.show_photos

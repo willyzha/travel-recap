@@ -19,12 +19,23 @@
 
 ## Example Output
 
-<p align="center">
-  <img src="docs/demo.webp" alt="Travel Recap 3D globe animation preview showing flights, roadtrips, trains, and rotating final summary" width="760" />
-</p>
+<table>
+  <tr>
+    <td align="center" width="64%">
+      <strong>Horizontal (16:9 — Widescreen / TV / YouTube)</strong><br /><br />
+      <img src="docs/demo.webp" alt="Travel Recap 16:9 horizontal animation preview" width="520" /><br />
+      <sub><a href="docs/sample-travel-recap.mp4">Download 30 fps Horizontal MP4 (5.9 MB)</a></sub>
+    </td>
+    <td align="center" width="36%">
+      <strong>Vertical (9:16 — Reels / Stories / Phones)</strong><br /><br />
+      <img src="docs/demo-vertical.webp" alt="Travel Recap 9:16 vertical animation preview" width="230" /><br />
+      <sub><a href="docs/sample-travel-recap-vertical.mp4">Download 30 fps Vertical MP4 (6.2 MB)</a></sub>
+    </td>
+  </tr>
+</table>
 
 <p align="center">
-  <sub>Rendered with Travel Recap (built-in demo trips) · <a href="docs/sample-travel-recap.mp4">Download full 30 fps MP4 sample (5.2 MB)</a></sub>
+  <sub>Both samples rendered with Travel Recap's built-in demo trips (flights, roadtrips, high-speed rail, and the slow 360° rotating Earth summary).</sub>
 </p>
 
 ---

@@ -12,7 +12,7 @@
   const CAPTURE_MODE = params.get("capture") === "1";
   const DURATION_SEC = parseFloat(params.get("duration") || "40");
   const INTRO_SEC = parseFloat(params.get("intro") || "2.5");
-  const OUTRO_SEC = parseFloat(params.get("outro") || "7.5");
+  const OUTRO_SEC = parseFloat(params.get("outro") || "11.0");
   const DATA_URL = params.get("data") || "/data/trip_data.json";
   const THEME = (params.get("theme") || "editorial").toLowerCase() === "apple" ? "apple" : "editorial";
   const URL_UNITS = (params.get("units") || "").toLowerCase();
@@ -553,7 +553,8 @@
 
     const mapOnlyMode = tripData.show_photos === false || (stops.length > 0 && preloadedImages.size === 0);
     const timeline = buildTimeline(stops, INTRO_SEC, DURATION_SEC, OUTRO_SEC, preloadedImages, mapOnlyMode);
-    const startCenter = stops.length ? [stops[0].lon, stops[0].lat] : [-122.206, 47.6769];
+    const homeStop = stops.find((s) => s.is_home_base) || stops[0] || null;
+    const startCenter = homeStop ? [homeStop.lon, homeStop.lat] : [-122.206, 47.6769];
 
     // Geographic mean center & angular spread for outro overview framing
     let overviewCenter = startCenter;
@@ -1270,12 +1271,12 @@
           drawnLegs.push({ ...seg, progress: 1, isActive: false });
         }
 
-        const lastStop = stops[stops.length - 1] || { lon: overviewCenter[0], lat: overviewCenter[1], skip_photo: true, index: -1 };
-        const pullU = easeInOutCubic(clamp(u / 0.22, 0, 1));
-        const targetLat = clamp(overviewCenter[1], -32, 34);
-        const camLL = slerpLonLat([lastStop.lon, lastStop.lat], [overviewCenter[0], targetLat], pullU);
-        // Smooth full 360° Earth rotation (west-to-east natural spin) showing every continent & city label
-        const spinU = easeInOutSine(clamp((u - 0.14) / 0.86, 0, 1));
+        const lastStop = stops[stops.length - 1] || { lon: startCenter[0], lat: startCenter[1], skip_photo: true, index: -1 };
+        // Pull back smoothly to frame the user's home base city, then perform one slow full 360° Earth rotation back to home
+        const pullU = easeInOutCubic(clamp(u / 0.14, 0, 1));
+        const homeLat = clamp(startCenter[1], -32, 34);
+        const camLL = slerpLonLat([lastStop.lon, lastStop.lat], [startCenter[0], homeLat], pullU);
+        const spinU = easeInOutSine(clamp((u - 0.12) / 0.88, 0, 1));
         const rawLon = camLL[0] - 360.0 * spinU;
         const orbitLon = (((rawLon + 180) % 360) + 360) % 360 - 180;
         const startOutroZoom = stops.length ? computeStopZoom(lastStop, isPortrait) : (isPortrait ? 4.8 : 5.2);

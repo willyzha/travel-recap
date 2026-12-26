@@ -1,0 +1,57 @@
+name: Update README Sample Clips
+
+on:
+  workflow_dispatch:
+    inputs:
+      fps:
+        description: "Sample video FPS"
+        required: false
+        default: "20"
+      duration:
+        description: "Sample duration in seconds"
+        required: false
+        default: "20"
+      theme:
+        description: "Theme (editorial or apple)"
+        required: false
+        default: "editorial"
+      basemap:
+        description: "Basemap (sentinel or esri)"
+        required: false
+        default: "sentinel"
+
+permissions:
+  contents: write
+
+jobs:
+  render-samples:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies & Chromium
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          playwright install chromium --with-deps
+      - name: Render fast horizontal & vertical README samples
+        run: |
+          python scripts/render_samples.py \
+            --fps "${{ github.event.inputs.fps }}" \
+            --duration "${{ github.event.inputs.duration }}" \
+            --theme "${{ github.event.inputs.theme }}" \
+            --basemap "${{ github.event.inputs.basemap }}" \
+            --workers 2
+      - name: Commit updated samples if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add docs/sample-travel-recap.mp4 docs/sample-travel-recap-vertical.mp4 docs/demo.webp docs/demo-vertical.webp README.md
+          if ! git diff --cached --quiet; then
+            git commit -m "Refresh README sample clips"
+            git push
+          else
+            echo "No changes to sample clips."
+          fi

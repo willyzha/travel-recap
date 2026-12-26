@@ -354,12 +354,12 @@ body.theme-editorial #outro-card {
 
 body.theme-editorial .outro-inner {
   width: min(90vw, 860px);
-  padding: clamp(22px, 3.2vh, 46px) clamp(24px, 4vw, 48px) clamp(12px, 2vh, 24px);
+  padding: clamp(10px, 2.8vh, 46px) clamp(14px, 4vw, 48px) clamp(8px, 1.8vh, 24px);
 }
 
 body.theme-editorial .outro-eyebrow {
   font-family: var(--font-editorial-sans);
-  font-size: clamp(12px, 1.2vmin, 15px);
+  font-size: clamp(9px, 1.2vmin, 15px);
   font-weight: 500;
   letter-spacing: 0.28em;
   text-transform: uppercase;
@@ -369,25 +369,25 @@ body.theme-editorial .outro-eyebrow {
 
 body.theme-editorial .outro-title {
   font-family: var(--font-serif);
-  font-size: clamp(32px, 4.4vmin, 54px);
+  font-size: clamp(20px, 4.4vmin, 54px);
   font-weight: 700;
   letter-spacing: -0.02em;
   color: var(--ink-cream);
-  margin-bottom: 16px;
+  margin-bottom: clamp(8px, 1.6vmin, 16px);
 }
 
 body.theme-editorial .outro-subtitle {
   font-family: var(--font-serif);
   font-style: italic;
-  margin-top: -10px;
-  margin-bottom: 18px;
-  font-size: clamp(17px, 2.0vmin, 26px);
+  margin-top: -6px;
+  margin-bottom: clamp(10px, 1.8vmin, 18px);
+  font-size: clamp(12px, 2.0vmin, 26px);
   color: var(--ink-cream-soft);
 }
 
 body.theme-editorial .stat-hero-value {
   font-family: var(--font-serif);
-  font-size: clamp(46px, 6.8vmin, 84px);
+  font-size: clamp(28px, 6.8vmin, 84px);
   font-weight: 700;
   line-height: 1.02;
   color: var(--ink-cream);
@@ -406,22 +406,22 @@ body.theme-editorial .stat-unit {
 body.theme-editorial .outro-rule {
   width: 100%;
   height: 1px;
-  margin: clamp(14px, 2.0vmin, 24px) 0;
+  margin: clamp(8px, 2.0vmin, 24px) 0;
   background: rgba(248, 243, 232, 0.22);
 }
 
 body.theme-editorial .stat-value {
   font-family: var(--font-serif);
-  font-size: clamp(32px, 4.6vmin, 54px);
+  font-size: clamp(20px, 4.6vmin, 54px);
   font-weight: 700;
   color: var(--ink-cream);
   font-variant-numeric: tabular-nums;
 }
 
 body.theme-editorial .stat-label {
-  margin-top: 6px;
+  margin-top: clamp(3px, 0.6vmin, 6px);
   font-family: var(--font-editorial-sans);
-  font-size: clamp(13px, 1.7vmin, 20px);
+  font-size: clamp(9px, 1.7vmin, 20px);
   font-weight: 600;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -429,17 +429,17 @@ body.theme-editorial .stat-label {
 }
 
 body.theme-editorial .stat-furthest-city {
-  margin-top: 6px;
+  margin-top: clamp(3px, 0.6vmin, 6px);
   font-family: var(--font-serif);
-  font-size: clamp(28px, 3.8vmin, 46px);
+  font-size: clamp(18px, 3.8vmin, 46px);
   font-weight: 700;
   color: var(--ink-cream);
 }
 
 body.theme-editorial .stat-furthest-dist {
-  margin-top: 5px;
+  margin-top: clamp(3px, 0.5vmin, 5px);
   font-family: var(--font-editorial-sans);
-  font-size: clamp(16px, 2.1vmin, 25px);
+  font-size: clamp(11px, 2.1vmin, 25px);
   font-weight: 600;
   letter-spacing: 0.06em;
   color: #f0ab82;
@@ -687,11 +687,11 @@ body.theme-apple #outro-card {
 
 body.theme-apple .outro-inner {
   width: min(90vw, 860px);
-  padding: clamp(22px, 3.2vh, 46px) clamp(24px, 4vw, 48px) clamp(12px, 2vh, 24px);
+  padding: clamp(10px, 2.8vh, 46px) clamp(14px, 4vw, 48px) clamp(8px, 1.8vh, 24px);
 }
 
 body.theme-apple .outro-eyebrow {
-  font-size: clamp(12px, 1.2vmin, 15px);
+  font-size: clamp(9px, 1.2vmin, 15px);
   font-weight: 600;
   letter-spacing: 0.18em;
   text-transform: uppercase;
@@ -700,23 +700,23 @@ body.theme-apple .outro-eyebrow {
 }
 
 body.theme-apple .outro-title {
-  font-size: clamp(32px, 4.4vmin, 52px);
+  font-size: clamp(20px, 4.4vmin, 52px);
   font-weight: 800;
   letter-spacing: -0.035em;
   color: #ffffff;
-  margin-bottom: 16px;
+  margin-bottom: clamp(8px, 1.6vmin, 16px);
 }
 
 body.theme-apple .outro-subtitle {
-  margin-top: -10px;
-  margin-bottom: 18px;
-  font-size: clamp(16px, 1.9vmin, 24px);
+  margin-top: -6px;
+  margin-bottom: clamp(10px, 1.8vmin, 18px);
+  font-size: clamp(12px, 1.9vmin, 24px);
   font-weight: 500;
   color: rgba(255, 255, 255, 0.72);
 }
 
 body.theme-apple .stat-hero-value {
-  font-size: clamp(46px, 6.8vmin, 84px);
+  font-size: clamp(28px, 6.8vmin, 84px);
   font-weight: 800;
   letter-spacing: -0.04em;
   line-height: 1.02;
@@ -734,12 +734,12 @@ body.theme-apple .stat-unit {
 body.theme-apple .outro-rule {
   width: 100%;
   height: 1px;
-  margin: clamp(14px, 2.0vmin, 24px) 0;
+  margin: clamp(8px, 2.0vmin, 24px) 0;
   background: rgba(255, 255, 255, 0.18);
 }
 
 body.theme-apple .stat-value {
-  font-size: clamp(32px, 4.6vmin, 54px);
+  font-size: clamp(20px, 4.6vmin, 54px);
   font-weight: 800;
   letter-spacing: -0.03em;
   color: #ffffff;
@@ -747,8 +747,8 @@ body.theme-apple .stat-value {
 }
 
 body.theme-apple .stat-label {
-  margin-top: 6px;
-  font-size: clamp(13px, 1.7vmin, 20px);
+  margin-top: clamp(3px, 0.6vmin, 6px);
+  font-size: clamp(9px, 1.7vmin, 20px);
   font-weight: 600;
   letter-spacing: 0.10em;
   text-transform: uppercase;
@@ -756,16 +756,16 @@ body.theme-apple .stat-label {
 }
 
 body.theme-apple .stat-furthest-city {
-  margin-top: 6px;
-  font-size: clamp(28px, 3.8vmin, 46px);
+  margin-top: clamp(3px, 0.6vmin, 6px);
+  font-size: clamp(18px, 3.8vmin, 46px);
   font-weight: 800;
   letter-spacing: -0.03em;
   color: #ffffff;
 }
 
 body.theme-apple .stat-furthest-dist {
-  margin-top: 5px;
-  font-size: clamp(16px, 2.1vmin, 25px);
+  margin-top: clamp(3px, 0.5vmin, 5px);
+  font-size: clamp(11px, 2.1vmin, 25px);
   font-weight: 600;
   color: rgba(255, 255, 255, 0.84);
 }
@@ -801,7 +801,7 @@ body.theme-apple .stat-furthest-dist {
   align-items: flex-start;
   justify-content: center;
   text-align: center;
-  padding: clamp(44px, 5.2vh, 96px) clamp(24px, 4vw, 56px) 0;
+  padding: clamp(18px, 4.8vh, 96px) clamp(16px, 4vw, 56px) 0;
   pointer-events: none;
 }
 

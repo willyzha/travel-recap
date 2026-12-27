@@ -230,13 +230,27 @@ def main() -> int:
         webbrowser.open(f"{base_url}/")
 
     started_at = time.time()
+    prev_tick = started_at
     try:
         while t.is_alive():
             time.sleep(0.5)
             now = time.time()
+            # Detect OS sleep / hibernation (wall clock jumped while sleeping):
+            # reset heartbeat grace timer instead of killing the server on wake!
+            if now - prev_tick > 15.0:
+                if DESKTOP_LIFECYCLE.get("seen_client"):
+                    DESKTOP_LIFECYCLE["last_heartbeat"] = now
+                started_at = now
+            prev_tick = now
+
             seen = bool(DESKTOP_LIFECYCLE.get("seen_client"))
             last_hb = float(DESKTOP_LIFECYCLE.get("last_heartbeat") or 0.0)
             shut_at = float(DESKTOP_LIFECYCLE.get("shutdown_requested_at") or 0.0)
+            update_shut = bool(DESKTOP_LIFECYCLE.get("update_shutdown"))
+
+            if update_shut and shut_at > 0.0 and now - shut_at >= 1.2:
+                # In-app updater launched the installer — exit promptly so Windows Setup can overwrite files cleanly
+                break
 
             if job_manager.has_active_jobs():
                 continue

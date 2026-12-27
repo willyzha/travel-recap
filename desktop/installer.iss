@@ -21,6 +21,8 @@ SolidCompression=yes
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+CloseApplications=yes
+RestartApplications=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -37,3 +39,26 @@ Name: "{autodesktop}\Travel Recap"; Filename: "{app}\TravelRecap.exe"; Tasks: de
 
 [Run]
 Filename: "{app}\TravelRecap.exe"; Description: "{cm:LaunchProgram,Travel Recap}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure CloseRunningTravelRecap();
+var
+  ResultCode: Integer;
+begin
+  // TravelRecap.exe runs as a windowless background server (the UI is Edge/Chrome --app),
+  // so Windows Restart Manager cannot close it via WM_CLOSE. Terminate cleanly before updating files.
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM TravelRecap.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Sleep(600);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  CloseRunningTravelRecap();
+  Result := '';
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  CloseRunningTravelRecap();
+  Result := True;
+end;

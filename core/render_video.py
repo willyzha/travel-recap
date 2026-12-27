@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import concurrent.futures
+import contextlib
+import ctypes
 import functools
 import http.server
 import os
@@ -92,6 +94,45 @@ def _popen_kwargs() -> dict:
     if os.name == "nt":
         return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}
     return {}
+
+
+@contextlib.contextmanager
+def _prevent_system_sleep():
+    """Keep Windows/macOS awake during long video renders (display may still dim/sleep)."""
+    if sys.platform == "win32":
+        ES_CONTINUOUS = 0x80000000
+        ES_SYSTEM_REQUIRED = 0x00000001
+        try:
+            ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+        except Exception:
+            pass
+        try:
+            yield
+        finally:
+            try:
+                ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS)
+            except Exception:
+                pass
+    elif sys.platform == "darwin" and shutil.which("caffeinate"):
+        proc = None
+        try:
+            proc = subprocess.Popen(
+                ["caffeinate", "-i", "-w", str(os.getpid())],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        except Exception:
+            proc = None
+        try:
+            yield
+        finally:
+            if proc is not None:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+    else:
+        yield
 
 
 def _probe_encoder_args(ffmpeg_bin: str, enc_args: List[str]) -> bool:
@@ -744,6 +785,46 @@ def render_video(
     gpu_chunk_size = 400
     use_sequential_gpu_chunks = (config.use_nvenc or gpu_webgl) and effective_workers == 1 and total_frames > gpu_chunk_size
 
+    with _prevent_system_sleep():
+        return _render_video_inner(
+            config=config,
+            target_mp4=target_mp4,
+            ffmpeg_bin=ffmpeg_bin,
+            frame_format=frame_format,
+            total_frames=total_frames,
+            gpu_webgl=gpu_webgl,
+            effective_workers=effective_workers,
+            use_sequential_gpu_chunks=use_sequential_gpu_chunks,
+            gpu_chunk_size=gpu_chunk_size,
+            query=query,
+            serve_root=serve_root,
+            t_start=t_start,
+            save_snapshots_dir=save_snapshots_dir,
+            progress_cb=progress_cb,
+            cancel_event=cancel_event,
+            on_renderer_info=on_renderer_info,
+        )
+
+
+def _render_video_inner(
+    *,
+    config: Config,
+    target_mp4: Path,
+    ffmpeg_bin: str,
+    frame_format: str,
+    total_frames: int,
+    gpu_webgl: bool,
+    effective_workers: int,
+    use_sequential_gpu_chunks: bool,
+    gpu_chunk_size: int,
+    query: str,
+    serve_root: Path,
+    t_start: float,
+    save_snapshots_dir: Optional[Path],
+    progress_cb: Optional[Callable[[int, int], None]],
+    cancel_event: Optional[threading.Event],
+    on_renderer_info: Optional[Callable[[str, str], None]],
+) -> Path:
     if effective_workers > 1 or use_sequential_gpu_chunks:
         snapshot_frames = (
             [

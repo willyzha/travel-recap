@@ -1148,6 +1148,10 @@ document.getElementById("btn-install-update").onclick = async () => {
     if (!res.ok) throw new Error(data.detail || "Update download failed.");
     subEl.textContent = data.message || "Update downloaded!";
     btn.textContent = data.launched ? "Installer Opened ✓" : "Downloaded ✓";
+    if (data.closing_for_update) {
+      // Close browser window cleanly once the installer is up so Windows never sees a stale tab
+      setTimeout(() => { try { window.close(); } catch (_) {} }, 1500);
+    }
   } catch (err) {
     subEl.textContent = err.message;
     btn.disabled = false;
@@ -2104,9 +2108,9 @@ async function startVideoRender({ draft = false } = {}) {
   document.getElementById("progress-fill").style.width = "2%";
   document.getElementById("step-3").scrollIntoView({ behavior: "smooth", block: "nearest" });
 
-  const ev = new EventSource(`/api/jobs/${state.jobId}/events`);
-  ev.onmessage = (e) => {
-    const j = JSON.parse(e.data);
+  let renderSettled = false;
+  const handleRenderState = (j) => {
+    if (renderSettled) return true;
     statusEl.textContent = j.message || j.status;
     if (j.renderer_summary) {
       infoEl.textContent = j.renderer_summary;
@@ -2114,7 +2118,7 @@ async function startVideoRender({ draft = false } = {}) {
     }
     document.getElementById("progress-fill").style.width = `${Math.round((j.progress || 0) * 100)}%`;
     if (j.status === "done") {
-      ev.close();
+      renderSettled = true;
       unlockButtons();
       cancelBtn.classList.add("hidden");
       statusEl.className = "status-line ok";
@@ -2134,22 +2138,60 @@ async function startVideoRender({ draft = false } = {}) {
       if (!draft && state.source === "immich" && state.sessionId) {
         document.getElementById("btn-upload-immich").classList.remove("hidden");
       }
-    } else if (j.status === "cancelled") {
-      ev.close();
+      return true;
+    }
+    if (j.status === "cancelled") {
+      renderSettled = true;
       unlockButtons();
       cancelBtn.classList.add("hidden");
       statusEl.className = "status-line";
       statusEl.textContent = "Render cancelled.";
       document.getElementById("progress-fill").style.width = "0%";
-    } else if (j.status === "error") {
-      ev.close();
+      return true;
+    }
+    if (j.status === "error") {
+      renderSettled = true;
       unlockButtons();
       cancelBtn.classList.add("hidden");
       statusEl.className = "status-line err";
       statusEl.textContent = j.error || "Render failed.";
+      return true;
     }
+    return false;
   };
-  ev.onerror = () => { ev.close(); unlockButtons(); cancelBtn.classList.add("hidden"); };
+
+  const ev = new EventSource(`/api/jobs/${state.jobId}/events`);
+  ev.onmessage = (e) => {
+    if (handleRenderState(JSON.parse(e.data))) ev.close();
+  };
+  ev.onerror = () => {
+    ev.close();
+    if (renderSettled) return;
+    // Recover gracefully if laptop slept or SSE dropped briefly by polling /api/jobs/{id}
+    let fails = 0;
+    const poll = async () => {
+      if (renderSettled) return;
+      try {
+        const r = await fetch(`/api/jobs/${state.jobId}`);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const j = await r.json();
+        fails = 0;
+        if (!handleRenderState(j)) setTimeout(poll, 1000);
+      } catch (_) {
+        fails++;
+        if (fails >= 8) {
+          renderSettled = true;
+          unlockButtons();
+          cancelBtn.classList.add("hidden");
+          statusEl.className = "status-line err";
+          statusEl.textContent = "Connection interrupted (e.g. computer went to sleep) — click Generate again to re-render.";
+        } else {
+          setTimeout(poll, 1500);
+        }
+      }
+    };
+    setTimeout(poll, 800);
+  };
 }
 
 document.getElementById("btn-render").onclick = () => startVideoRender({ draft: false });

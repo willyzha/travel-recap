@@ -64,6 +64,7 @@ DESKTOP_LIFECYCLE: Dict[str, Any] = {
     "seen_client": False,
     "last_heartbeat": 0.0,
     "shutdown_requested_at": 0.0,
+    "update_shutdown": False,
 }
 
 
@@ -380,13 +381,18 @@ def install_update_desktop(req: UpdateInstallRequest) -> Dict[str, Any]:
 
     system = platform.system()
     launched = False
+    closing_for_update = False
     action_msg = f"Downloaded {dest.name} to {downloads_dir}"
     try:
         if system == "Windows":
             if dest.suffix.lower() == ".exe":
                 subprocess.Popen([str(dest)])
                 launched = True
-                action_msg = f"Launched installer {dest.name} — follow the wizard to finish updating."
+                closing_for_update = True
+                # Shut down this TravelRecap.exe instance promptly so Inno Setup can overwrite DLLs without lock errors
+                DESKTOP_LIFECYCLE["update_shutdown"] = True
+                DESKTOP_LIFECYCLE["shutdown_requested_at"] = time.time()
+                action_msg = f"Launched installer {dest.name} — Travel Recap is closing automatically so the update installs cleanly."
             else:
                 subprocess.Popen(["explorer", f"/select,{dest}"])
                 action_msg = f"Downloaded {dest.name} and opened in Explorer."
@@ -405,7 +411,13 @@ def install_update_desktop(req: UpdateInstallRequest) -> Dict[str, Any]:
     except Exception as exc:
         action_msg = f"Downloaded to {dest}, but could not auto-open ({exc})."
 
-    return {"ok": True, "path": str(dest), "launched": launched, "message": action_msg}
+    return {
+        "ok": True,
+        "path": str(dest),
+        "launched": launched,
+        "closing_for_update": closing_for_update,
+        "message": action_msg,
+    }
 
 
 @app.get("/api/cities")
@@ -1407,7 +1419,8 @@ def native_open_folder(req: NativeOpenRequest) -> Dict[str, Any]:
 def native_heartbeat() -> Dict[str, Any]:
     DESKTOP_LIFECYCLE["seen_client"] = True
     DESKTOP_LIFECYCLE["last_heartbeat"] = time.time()
-    DESKTOP_LIFECYCLE["shutdown_requested_at"] = 0.0
+    if not DESKTOP_LIFECYCLE.get("update_shutdown"):
+        DESKTOP_LIFECYCLE["shutdown_requested_at"] = 0.0
     return {"ok": True}
 
 

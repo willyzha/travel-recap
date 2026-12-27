@@ -568,9 +568,31 @@
     const homeStop = stops.find((s) => s.is_home_base) || stops[0] || null;
     const startCenter = homeStop ? [homeStop.lon, homeStop.lat] : [-122.206, 47.6769];
 
-    // Geographic mean center & angular spread for outro overview framing
+    function wrapLon(deg) {
+      return (((deg + 180) % 360) + 360) % 360 - 180;
+    }
+
+    function unwrapNear(deg, refDeg) {
+      let d = deg;
+      while (d - refDeg > 180) d -= 360;
+      while (d - refDeg < -180) d += 360;
+      return d;
+    }
+
+    // Geographic mean center, angular spread & minimal covering longitude arc (antimeridian-safe)
     let overviewCenter = startCenter;
     let overviewSpreadDeg = 20;
+    let outroPlan = {
+      mode: "single-region",
+      lonSpanDeg: 0,
+      midLon: startCenter[0],
+      midLat: clamp(startCenter[1], -36, 40),
+      panStartLon: startCenter[0],
+      panStartLat: clamp(startCenter[1], -36, 40),
+      panEndLon: startCenter[0],
+      panEndLat: clamp(startCenter[1], -36, 40),
+      swayHalfDeg: 14,
+    };
     if (stops.length) {
       let sx = 0, sy = 0, sz = 0;
       const stopVecs = [];
@@ -587,11 +609,82 @@
         if (ang > maxAng) maxAng = ang;
       }
       overviewSpreadDeg = maxAng;
+
+      // Find the largest empty longitudinal gap; its complement is the minimal arc covering all stops
+      const normEntries = stops
+        .map((s) => ({ a: ((s.lon % 360) + 360) % 360, lat: s.lat }))
+        .sort((p, q) => p.a - q.a);
+      let maxGap = -1;
+      let maxGapIdx = 0;
+      for (let i = 0; i < normEntries.length; i++) {
+        const curA = normEntries[i].a;
+        const nxtA = normEntries[(i + 1) % normEntries.length].a;
+        const gap = i === normEntries.length - 1 ? (nxtA + 360 - curA) : (nxtA - curA);
+        if (gap > maxGap) {
+          maxGap = gap;
+          maxGapIdx = i;
+        }
+      }
+      const lonSpanDeg = normEntries.length <= 1 ? 0 : clamp(360 - maxGap, 0, 360);
+      const westA = normEntries[(maxGapIdx + 1) % normEntries.length].a;
+      const eastA = westA + lonSpanDeg;
+      const midA = westA + lonSpanDeg * 0.5;
+
+      // Compute weighted mean latitudes for the western & eastern halves of the visited arc
+      let wLatSum = 0, wCnt = 0, eLatSum = 0, eCnt = 0;
+      for (const e of normEntries) {
+        const rel = ((e.a - westA) + 360) % 360;
+        if (rel <= lonSpanDeg * 0.5) {
+          wLatSum += e.lat;
+          wCnt++;
+        } else {
+          eLatSum += e.lat;
+          eCnt++;
+        }
+      }
+      const midLat = clamp(overviewCenter[1], -36, 40);
+      const westLat = clamp(wCnt ? wLatSum / wCnt : midLat, -36, 40);
+      const eastLat = clamp(eCnt ? eLatSum / eCnt : midLat, -36, 40);
+
+      // Anchor pan direction so we start on the side closest to home base
+      const homeUnwrapped = unwrapNear(startCenter[0], midA);
+      const startFromWest = Math.abs(homeUnwrapped - westA) <= Math.abs(homeUnwrapped - eastA);
+      const margin = Math.min(14, lonSpanDeg * 0.14);
+      const pWest = westA + margin;
+      const pEast = eastA - margin;
+
+      let mode = "full-globe";
+      if (lonSpanDeg <= 72 && overviewSpreadDeg <= 38) {
+        mode = "single-region";
+      } else if (lonSpanDeg <= 195) {
+        mode = "pan-span";
+      }
+
+      outroPlan = {
+        mode,
+        lonSpanDeg,
+        midLon: midA,
+        midLat,
+        panStartLon: startFromWest ? pWest : pEast,
+        panStartLat: startFromWest ? westLat : eastLat,
+        panEndLon: startFromWest ? pEast : pWest,
+        panEndLat: startFromWest ? eastLat : westLat,
+        swayHalfDeg: clamp(lonSpanDeg * 0.38, 10, 22),
+      };
     }
 
     function computeOutroZoom(isPortrait) {
-      // MapLibre globe scales proportionally with viewport size; 0.98 (portrait) / 1.04 (landscape) fills ~86% of the globe pane cleanly
-      return isPortrait ? 0.98 : 1.04;
+      // Base full-globe zoom fills ~86% of the globe pane; zoom closer when all travel is within one continent/region
+      const base = isPortrait ? 0.98 : 1.04;
+      if (outroPlan.mode === "single-region") {
+        const boost = lerp(0.82, 0.0, clamp(overviewSpreadDeg / 38, 0, 1));
+        return base + boost;
+      }
+      if (outroPlan.mode === "pan-span") {
+        const boost = lerp(0.32, 0.0, clamp((outroPlan.lonSpanDeg - 72) / 123, 0, 1));
+        return base + boost;
+      }
+      return base;
     }
 
     const satelliteTiles = BASEMAP === "sentinel"
@@ -1330,15 +1423,52 @@
         }
 
         const lastStop = stops[stops.length - 1] || { lon: startCenter[0], lat: startCenter[1], skip_photo: true, index: -1 };
-        // Pull back smoothly to frame the user's home base city, then perform one slow full 360° Earth rotation back to home
-        const pullU = easeInOutCubic(clamp(u / 0.14, 0, 1));
-        const homeLat = clamp(startCenter[1], -32, 34);
-        const camLL = slerpLonLat([lastStop.lon, lastStop.lat], [startCenter[0], homeLat], pullU);
-        const spinU = easeInOutSine(clamp((u - 0.12) / 0.88, 0, 1));
-        const rawLon = camLL[0] - 360.0 * spinU;
-        const orbitLon = (((rawLon + 180) % 360) + 360) % 360 - 180;
+        const pullU = easeInOutCubic(clamp(u / 0.16, 0, 1));
         const startOutroZoom = stops.length ? computeStopZoom(lastStop, isPortrait) : (isPortrait ? 4.8 : 5.2);
         const targetOutroZoom = computeOutroZoom(isPortrait);
+
+        let orbitLon;
+        let orbitLat;
+        let orbitPitch = lerp(32, 10, pullU);
+        let orbitBearing = lerp(computeSteadyBearing(timeline.journeyEnd), 0, pullU);
+
+        if (outroPlan.mode === "single-region") {
+          // Single-continent / regional travel: frame all visited stops on screen and gently glide across them
+          const sweepU = clamp((u - 0.12) / 0.88, 0, 1);
+          const sway = Math.sin(sweepU * Math.PI * 2.0) * outroPlan.swayHalfDeg * easeInOutSine(clamp(sweepU / 0.15, 0, 1));
+          const targetLon = outroPlan.midLon + sway;
+          const targetLat = outroPlan.midLat + Math.sin(sweepU * Math.PI * 2.0) * 2.2;
+          const lastLonUnwrapped = unwrapNear(lastStop.lon, outroPlan.midLon);
+          orbitLon = wrapLon(lerp(lastLonUnwrapped, targetLon, pullU));
+          orbitLat = lerp(lastStop.lat, targetLat, pullU);
+          orbitPitch = lerp(32, 18, pullU);
+          orbitBearing = lerp(computeSteadyBearing(timeline.journeyEnd), Math.sin(sweepU * Math.PI * 2.0) * 4.5, pullU);
+        } else if (outroPlan.mode === "pan-span") {
+          // Wide regional / bi-continental travel: smoothly pan across ONLY the visited longitude arc (never empty backside)
+          const panPhase = clamp((u - 0.12) / 0.88, 0, 1);
+          let targetLon;
+          let targetLat;
+          if (panPhase <= 0.68) {
+            const pU = easeInOutSine(panPhase / 0.68);
+            targetLon = lerp(outroPlan.panStartLon, outroPlan.panEndLon, pU);
+            targetLat = lerp(outroPlan.panStartLat, outroPlan.panEndLat, pU);
+          } else {
+            const rU = easeInOutSine((panPhase - 0.68) / 0.32);
+            targetLon = lerp(outroPlan.panEndLon, outroPlan.midLon, rU);
+            targetLat = lerp(outroPlan.panEndLat, outroPlan.midLat, rU);
+          }
+          const lastLonUnwrapped = unwrapNear(lastStop.lon, outroPlan.panStartLon);
+          orbitLon = wrapLon(lerp(lastLonUnwrapped, targetLon, pullU));
+          orbitLat = lerp(lastStop.lat, targetLat, pullU);
+          orbitPitch = lerp(32, 13, pullU);
+        } else {
+          // Around-the-world travel (>195° span): pull back to home base and perform one calm 360° globe rotation
+          const homeLat = clamp(startCenter[1], -32, 34);
+          const camLL = slerpLonLat([lastStop.lon, lastStop.lat], [startCenter[0], homeLat], pullU);
+          const spinU = easeInOutSine(clamp((u - 0.12) / 0.88, 0, 1));
+          orbitLon = wrapLon(camLL[0] - 360.0 * spinU);
+          orbitLat = camLL[1];
+        }
 
         // Shift globe cleanly into the bottom pane (Portrait) or right pane (Landscape) with balanced margins
         // Also smoothly transition from any photo-stop padding on the final stop so there's zero jump into outro!
@@ -1365,10 +1495,10 @@
         };
 
         map.jumpTo({
-          center: [orbitLon, camLL[1]],
+          center: [orbitLon, orbitLat],
           zoom: lerp(startOutroZoom, targetOutroZoom, pullU),
-          pitch: lerp(32, 10, pullU),
-          bearing: lerp(computeSteadyBearing(timeline.journeyEnd), 0, pullU),
+          pitch: orbitPitch,
+          bearing: orbitBearing,
           padding: outroPadding,
         });
       }

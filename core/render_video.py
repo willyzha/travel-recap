@@ -98,12 +98,15 @@ def _popen_kwargs() -> dict:
 
 @contextlib.contextmanager
 def _prevent_system_sleep():
-    """Keep Windows/macOS awake during long video renders (display may still dim/sleep)."""
+    """Keep Windows/macOS (including Windows 11 Modern Standby GPUs) awake while rendering."""
     if sys.platform == "win32":
         ES_CONTINUOUS = 0x80000000
         ES_SYSTEM_REQUIRED = 0x00000001
+        ES_DISPLAY_REQUIRED = 0x00000002
         try:
-            ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+            ctypes.windll.kernel32.SetThreadExecutionState(
+                ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED
+            )
         except Exception:
             pass
         try:
@@ -117,7 +120,7 @@ def _prevent_system_sleep():
         proc = None
         try:
             proc = subprocess.Popen(
-                ["caffeinate", "-i", "-w", str(os.getpid())],
+                ["caffeinate", "-di", "-w", str(os.getpid())],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )

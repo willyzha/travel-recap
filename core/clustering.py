@@ -138,45 +138,164 @@ def _fold_text(text: str) -> str:
     return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower().strip()
 
 
+def _city_region_tokens(c: Dict[str, Any]) -> set[str]:
+    """Return normalized region/state/province/country tokens for a GeoNames city entry."""
+    cc_c = str(c.get("countrycode") or "").upper()
+    adm1_raw = str(c.get("admin1code") or "").strip()
+    adm1_c = _fold_text(adm1_raw)
+    country_c = _fold_text(_country_label(cc_c))
+    tokens = {adm1_c, cc_c.lower(), country_c}
+    if cc_c == "US":
+        tokens.update({"us", "usa", "united states"})
+        for full_name, abbr in US_STATE_ABBR.items():
+            if abbr.lower() == adm1_c:
+                tokens.add(full_name.lower())
+                break
+    elif cc_c == "CA":
+        prov_abbr = CA_ADMIN1_TO_ABBR.get(adm1_raw, "").lower()
+        if prov_abbr:
+            tokens.add(prov_abbr)
+            for full_name, abbr in CA_PROVINCE_ABBR.items():
+                if abbr.lower() == prov_abbr:
+                    tokens.add(full_name.lower())
+                    break
+        tokens.add("canada")
+    elif cc_c == "GB":
+        tokens.update({"uk", "united kingdom", "great britain", "england", "scotland", "wales"})
+    tokens.discard("")
+    return tokens
+
+
+def _format_geonames_label(name: str, cc: str, adm1: str) -> str:
+    if cc == "US" and adm1:
+        return f"{name}, {adm1}"
+    if cc == "CA":
+        return f"{name}, Canada"
+    return f"{name}, {_country_label(cc)}"
+
+
+def _get_search_index() -> Dict[str, Any]:
+    """Lazily precompute folded city names & alternate-name lookup maps for fast offline search."""
+    idx = _get_geo_index()
+    if "search_index" not in idx:
+        cities = idx["cities"]
+        exact_map: Dict[str, List[Tuple[int, str, bool]]] = defaultdict(list)
+        entries: List[Tuple[int, str, Tuple[Tuple[str, str], ...]]] = []
+        for i, c in enumerate(cities):
+            name = str(c.get("name") or "")
+            fn = _fold_text(name)
+            if fn:
+                exact_map[fn].append((i, name, True))
+            seen_alt = {fn}
+            alts_out: List[Tuple[str, str]] = []
+            for alt in (c.get("alternatenames") or ()):
+                if not isinstance(alt, str) or len(alt) < 2 or alt.isupper():
+                    continue
+                af = _fold_text(alt)
+                if not af or af in seen_alt:
+                    continue
+                seen_alt.add(af)
+                alts_out.append((af, alt))
+                exact_map[af].append((i, alt, False))
+            entries.append((i, fn, tuple(alts_out)))
+        idx["search_index"] = {"exact": exact_map, "entries": entries}
+    return idx["search_index"]
+
+
 def search_cities_offline(query: str, limit: int = 8) -> List[Dict[str, Any]]:
-    """Fast offline GeoNames city search for Web/Desktop home-base autocomplete."""
-    q = _fold_text(query)
-    if len(q) < 2:
+    """Fast offline GeoNames city search supporting English/local aliases and comma qualifiers."""
+    raw_parts = [p.strip() for p in query.split(",") if p.strip()]
+    q_city = _fold_text(raw_parts[0]) if raw_parts else ""
+    q_quals = [_fold_text(p) for p in raw_parts[1:]]
+    if len(q_city) < 2:
         return []
-    matches: List[Tuple[int, Dict[str, Any]]] = []
-    for c in _get_geo_index()["cities"]:
-        name = str(c.get("name") or "")
-        folded_name = _fold_text(name)
-        if q not in folded_name:
+
+    cities = _get_geo_index()["cities"]
+    sidx = _get_search_index()
+    q_len = len(q_city)
+
+    matches: List[Tuple[float, Dict[str, Any]]] = []
+    for i, folded_name, alts in sidx["entries"]:
+        matched_alt = ""
+        tier = -1
+        if folded_name == q_city:
+            tier = 4
+        elif folded_name.startswith(q_city):
+            tier = 2
+        elif q_city in folded_name:
+            tier = 0
+        else:
+            best_alt_tier = -1
+            for alt_f, alt_raw in alts:
+                if alt_f == q_city:
+                    matched_alt = alt_raw
+                    best_alt_tier = 4
+                    break
+                if q_len >= 3 and alt_f.startswith(q_city) and best_alt_tier < 1:
+                    matched_alt = alt_raw
+                    best_alt_tier = 1
+            tier = best_alt_tier
+
+        if tier < 0:
             continue
+
+        c = cities[i]
+        if q_quals:
+            tokens = _city_region_tokens(c)
+            ok = True
+            for q in q_quals:
+                q_norm = _US_STATE_FOLDED_TO_ABBR.get(q, _CA_PROV_FOLDED_TO_ABBR.get(q, q))
+                if not any(t == q or t == q_norm or t.startswith(q) for t in tokens):
+                    ok = False
+                    break
+            if not ok:
+                continue
+
+        name = str(c.get("name") or "")
         cc = str(c.get("countrycode") or "").upper()
         adm1 = str(c.get("admin1code") or "").strip()
-        if cc == "US" and adm1:
-            label = f"{name}, {adm1}"
-        elif cc == "CA":
-            label = f"{name}, Canada"
+        canonical_label = _format_geonames_label(name, cc, adm1)
+        if matched_alt and _fold_text(matched_alt) != folded_name:
+            alias_label = _format_geonames_label(matched_alt, cc, adm1)
+            display_label = f"{alias_label} ({name})"
+            label = alias_label
+            nickname = alias_label
         else:
-            label = f"{name}, {_country_label(cc)}"
+            display_label = canonical_label
+            label = canonical_label
+            nickname = ""
+
         pop = int(c.get("population") or 0)
-        # Prefer prefix matches
-        rank = pop + (50_000_000 if folded_name.startswith(q) else 0)
+        if tier == 4:
+            rank = pop * 4.0 + 250_000.0
+        elif tier == 2:
+            rank = pop * 2.0 + 50_000.0
+        elif tier == 1:
+            rank = pop * 1.5 + 30_000.0
+        else:
+            rank = float(pop)
         matches.append(
             (
                 rank,
                 {
                     "label": label,
+                    "display_label": display_label,
+                    "map_location": canonical_label,
+                    "nickname": nickname,
                     "lat": round(float(c["latitude"]), 4),
                     "lon": round(float(c["longitude"]), 4),
                     "population": pop,
                 },
             )
         )
+
     matches.sort(key=lambda x: x[0], reverse=True)
     seen = set()
     out: List[Dict[str, Any]] = []
     for _, item in matches:
-        if item["label"] not in seen:
-            seen.add(item["label"])
+        dedupe_key = (item["map_location"], item["lat"], item["lon"])
+        if dedupe_key not in seen:
+            seen.add(dedupe_key)
             out.append(item)
         if len(out) >= limit:
             break
@@ -904,6 +1023,8 @@ def build_trip_data(
                 "uid": uuid.uuid4().hex[:10],
                 "index": idx,
                 "label": geo["label"],
+                "map_location": geo["label"],
+                "nickname": "",
                 "city": geo["city"],
                 "region": geo["region"],
                 "country_code": geo["country_code"],
@@ -1658,26 +1779,14 @@ def _resolve_stop_coords(
         if not target_city.endswith(" city"):
             candidate_names.append(f"{target_city} city")
 
+        cities = _get_geo_index()["cities"]
+        exact_map = _get_search_index()["exact"]
         for cand_name in candidate_names:
             best_match = None
             best_pop = -1
-            for c in _get_geo_index()["cities"]:
-                if _fold_text(str(c.get("name", ""))) != cand_name:
-                    continue
-                cc_c = str(c.get("countrycode", "")).upper()
-                adm1_raw = str(c.get("admin1code", "")).strip()
-                adm1_c = _fold_text(adm1_raw)
-                country_c = _fold_text(_country_label(cc_c))
-                valid_tokens = {adm1_c, cc_c.lower(), country_c}
-                if cc_c == "US":
-                    valid_tokens.update({"us", "usa", "united states"})
-                elif cc_c == "CA":
-                    prov_abbr = CA_ADMIN1_TO_ABBR.get(adm1_raw, "").lower()
-                    if prov_abbr:
-                        valid_tokens.add(prov_abbr)
-                    valid_tokens.add("canada")
-                elif cc_c == "GB":
-                    valid_tokens.update({"uk", "united kingdom", "great britain", "england", "scotland", "wales"})
+            for city_idx, _, _ in exact_map.get(cand_name, ()):
+                c = cities[city_idx]
+                valid_tokens = _city_region_tokens(c)
 
                 if target_qualifiers:
                     ok = True

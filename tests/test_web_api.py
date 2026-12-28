@@ -619,3 +619,110 @@ def test_edit_stop_location_updates_coords_and_home_base_tag(tmp_path: Path) -> 
         job_manager._jobs.clear()
         job_manager._jobs.update(old_jobs)
         job_manager.jobs_root = old_root
+
+
+def test_city_alias_search_and_separate_display_nickname(tmp_path: Path) -> None:
+    from core.clustering import search_cities_offline
+
+    # 1. English/local aliases (Bruges -> Brugge, Ghent -> Gent, Cologne -> Köln) and comma qualifiers
+    bruges_hits = search_cities_offline("Bruges", limit=4)
+    assert len(bruges_hits) >= 1
+    assert bruges_hits[0]["map_location"] == "Brugge, Belgium"
+    assert bruges_hits[0]["nickname"] == "Bruges, Belgium"
+    assert abs(bruges_hits[0]["lat"] - 51.2089) < 0.05
+
+    bruges_be = search_cities_offline("Bruges, Belgium", limit=4)
+    assert len(bruges_be) == 1 and bruges_be[0]["map_location"] == "Brugge, Belgium"
+
+    ghent_hits = search_cities_offline("Ghent", limit=3)
+    assert ghent_hits[0]["map_location"] == "Gent, Belgium"
+
+    cologne_hits = search_cities_offline("Cologne", limit=3)
+    assert cologne_hits[0]["map_location"] == "Köln, Germany"
+
+    nyc_hits = search_cities_offline("New York", limit=3)
+    assert nyc_hits[0]["map_location"] == "New York City, NY"
+
+    # 2. Separate Display Nickname vs Map Pin Location via Step 2 API
+    old_root = job_manager.jobs_root
+    old_jobs = dict(job_manager._jobs)
+    job_manager.jobs_root = tmp_path / "jobs"
+    job_manager.jobs_root.mkdir(parents=True, exist_ok=True)
+    job_manager._jobs.clear()
+    try:
+        client = TestClient(app)
+        scan_resp = client.post(
+            "/api/scan",
+            json={"source": "demo", "year": 2026, "show_photos": True, "units": "km"},
+        )
+        assert scan_resp.status_code == 200
+        job_id = scan_resp.json()["job_id"]
+        stops = scan_resp.json()["trip_data"]["stops"]
+
+        # Add a custom nickname to Boston without moving its map marker
+        orig_lat, orig_lon = stops[1]["lat"], stops[1]["lon"]
+        edits = [
+            {
+                "uid": s["uid"],
+                "index": s["index"],
+                "label": "Bean Town" if s["index"] == 1 else s["label"],
+                "map_location": s.get("map_location") or s["label"],
+                "nickname": "Bean Town" if s["index"] == 1 else "",
+                "transport_mode": s["transport_mode"],
+                "skip_photo": s["skip_photo"],
+                "deleted": False,
+            }
+            for s in stops
+        ]
+        # Also insert Bruges using canonical map_location + friendly nickname
+        edits.append(
+            {
+                "uid": None,
+                "index": None,
+                "label": "Bruges, Belgium",
+                "map_location": "Brugge, Belgium",
+                "nickname": "Bruges, Belgium",
+                "start_date": "2026-09-10",
+                "transport_mode": "auto",
+                "skip_photo": False,
+                "deleted": False,
+            }
+        )
+        r1 = client.put(f"/api/jobs/{job_id}/itinerary", json={"stops": edits})
+        assert r1.status_code == 200, r1.text
+        s1 = r1.json()["trip_data"]["stops"]
+        # Stop #1 kept Boston coordinates & map_location while showing nickname "Bean Town"
+        assert s1[1]["label"] == "Bean Town"
+        assert s1[1]["city"] == "Bean Town"
+        assert s1[1]["map_location"] == "Boston, MA"
+        assert s1[1]["nickname"] == "Bean Town"
+        assert abs(s1[1]["lat"] - orig_lat) < 1e-4 and abs(s1[1]["lon"] - orig_lon) < 1e-4
+        # Newly inserted Bruges stop pinned at Brugge, Belgium with display label "Bruges, Belgium"
+        assert s1[-1]["map_location"] == "Brugge, Belgium"
+        assert s1[-1]["nickname"] == "Bruges, Belgium"
+        assert s1[-1]["label"] == "Bruges, Belgium"
+        assert abs(s1[-1]["lat"] - 51.2089) < 0.05
+
+        # Clear nickname on stop #1 -> display label reverts cleanly back to map_location ("Boston, MA")
+        edits2 = [
+            {
+                "uid": s["uid"],
+                "index": s["index"],
+                "label": s["label"],
+                "map_location": s.get("map_location") or s["label"],
+                "nickname": "" if s["index"] == 1 else (s.get("nickname") or ""),
+                "transport_mode": s["transport_mode"],
+                "skip_photo": s["skip_photo"],
+                "deleted": False,
+            }
+            for s in s1
+        ]
+        r2 = client.put(f"/api/jobs/{job_id}/itinerary", json={"stops": edits2})
+        assert r2.status_code == 200, r2.text
+        s2 = r2.json()["trip_data"]["stops"]
+        assert s2[1]["label"] == "Boston, MA"
+        assert s2[1]["nickname"] == ""
+    finally:
+        job_manager._jobs.clear()
+        job_manager._jobs.update(old_jobs)
+        job_manager.jobs_root = old_root

@@ -142,7 +142,9 @@ class ScanRequest(BaseModel):
 class StopEdit(BaseModel):
     uid: Optional[str] = None
     index: Optional[int] = None
-    label: str
+    label: str = ""
+    map_location: Optional[str] = None
+    nickname: Optional[str] = None
     lat: Optional[float] = None
     lon: Optional[float] = None
     start_date: Optional[str] = None
@@ -942,30 +944,39 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
             st = dict(base)
             st.setdefault("uid", uuid.uuid4().hex[:10])
             was_home_base = bool(base.get("is_home_base"))
-            old_label = str(base.get("label") or "").strip()
-            new_label = edit.label.strip() or old_label
-            label_changed = _fold_text(new_label) != _fold_text(old_label)
+            old_map_loc = str(base.get("map_location") or base.get("label") or "").strip()
+            old_nick = str(base.get("nickname") or "").strip()
+
+            if edit.map_location is not None:
+                new_map_loc = edit.map_location.strip() or old_map_loc
+            else:
+                new_map_loc = edit.label.strip() or old_map_loc
+
+            if edit.nickname is not None:
+                new_nick = edit.nickname.strip()
+            elif edit.map_location is not None:
+                new_nick = old_nick
+            else:
+                # Legacy API caller only sent `label` -> clear old nickname if label changed
+                new_nick = old_nick if _fold_text(new_map_loc) == _fold_text(old_map_loc) else ""
+
+            map_loc_changed = _fold_text(new_map_loc) != _fold_text(old_map_loc)
             old_lat = float(base.get("lat") or 0.0)
             old_lon = float(base.get("lon") or 0.0)
 
-            st["label"] = new_label
-            st["city"] = new_label.split(",")[0].strip()
-
             if edit.lat is not None and edit.lon is not None:
-                res_lat, res_lon, city, region, cc = _resolve_stop_coords(new_label, edit.lat, edit.lon, cfg)
+                res_lat, res_lon, _, region, cc = _resolve_stop_coords(new_map_loc, edit.lat, edit.lon, cfg)
                 st["lat"] = round(res_lat, 5)
                 st["lon"] = round(res_lon, 5)
-                st["city"] = city
                 st["region"] = region
                 st["country_code"] = cc
                 if abs(st["lat"] - old_lat) > 1e-4 or abs(st["lon"] - old_lon) > 1e-4:
                     curr_moved = True
-            elif label_changed:
+            elif map_loc_changed:
                 try:
-                    res_lat, res_lon, city, region, cc = _resolve_stop_coords(new_label, None, None, cfg)
+                    res_lat, res_lon, _, region, cc = _resolve_stop_coords(new_map_loc, None, None, cfg)
                     st["lat"] = round(res_lat, 5)
                     st["lon"] = round(res_lon, 5)
-                    st["city"] = city
                     st["region"] = region
                     st["country_code"] = cc
                     if abs(st["lat"] - old_lat) > 1e-4 or abs(st["lon"] - old_lon) > 1e-4:
@@ -975,18 +986,24 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
                     # keep the stop's existing GPS coordinates cleanly.
                     pass
 
+            st["map_location"] = new_map_loc
+            st["nickname"] = new_nick
+            display_label = new_nick if new_nick else new_map_loc
+            st["label"] = display_label
+            st["city"] = display_label.split(",")[0].strip()
+
             if curr_moved:
                 st["corridor_waypoints"] = []
                 st["route_coords"] = None
                 job.stop_candidates.pop(str(st["uid"]), None)
 
-            if label_changed:
+            if map_loc_changed:
                 st["is_home_base"] = _stop_matches_home_base(
-                    st["lat"], st["lon"], st["label"], cfg.home_bases, require_name_match=True
+                    st["lat"], st["lon"], new_map_loc, cfg.home_bases, require_name_match=True
                 )
             elif curr_moved:
                 st["is_home_base"] = _stop_matches_home_base(
-                    st["lat"], st["lon"], st["label"], cfg.home_bases, require_name_match=False
+                    st["lat"], st["lon"], new_map_loc, cfg.home_bases, require_name_match=False
                 )
 
             if edit.start_date:
@@ -1002,13 +1019,16 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
             )
         else:
             # Newly inserted manual stop
-            label = edit.label.strip()
-            if not label:
+            map_loc = (edit.map_location or "").strip() or edit.label.strip()
+            nick = (edit.nickname or "").strip()
+            if not map_loc:
                 continue
             try:
-                lat, lon, city, region, cc = _resolve_stop_coords(label, edit.lat, edit.lon, cfg)
+                lat, lon, _, region, cc = _resolve_stop_coords(map_loc, edit.lat, edit.lon, cfg)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+            display_label = nick if nick else map_loc
+            display_city = display_label.split(",")[0].strip()
             curr_moved = True
             explicit_mode_change = bool(edit.transport_mode and edit.transport_mode.strip().lower() != "auto")
             fallback_date = (
@@ -1021,12 +1041,14 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
             new_uid = uuid.uuid4().hex[:10]
             matched_ids = _match_nearby_photo_ids(job, lat, lon, start_iso, end_iso)
             job.stop_candidates[new_uid] = matched_ids
-            is_home = _stop_matches_home_base(lat, lon, label, cfg.home_bases, require_name_match=True)
+            is_home = _stop_matches_home_base(lat, lon, map_loc, cfg.home_bases, require_name_match=True)
             st = {
                 "uid": new_uid,
                 "index": len(new_stops),
-                "label": label,
-                "city": city,
+                "label": display_label,
+                "map_location": map_loc,
+                "nickname": nick,
+                "city": display_city,
                 "region": region,
                 "country_code": cc,
                 "lat": round(lat, 5),

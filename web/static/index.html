@@ -175,6 +175,19 @@
     .stops-table td { padding: 8px 6px; border-bottom: 1px solid rgba(251,247,239,0.06); vertical-align: middle; }
     .stops-table input, .stops-table select { padding: 7px 9px; font-size: 13px; border-radius: 8px; }
     .stops-table input[type="date"] { width: 136px; }
+    .loc-cell { display: flex; flex-direction: column; gap: 5px; min-width: 195px; }
+    .stops-table input.edit-nickname {
+      padding: 5px 8px; font-size: 12px; border-radius: 7px;
+      background: rgba(255, 255, 255, 0.025);
+      border-style: dashed;
+      color: var(--text);
+    }
+    .stops-table input.edit-nickname:not(:placeholder-shown) {
+      border-style: solid;
+      border-color: rgba(232, 132, 76, 0.45);
+      background: rgba(232, 132, 76, 0.07);
+    }
+    .stops-table input.edit-nickname::placeholder { color: rgba(154, 160, 173, 0.7); }
     .dist-sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
     .home-pill { display: inline-block; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); border: 1px solid rgba(232, 132, 76, 0.35); border-radius: 999px; padding: 1px 6px; margin-top: 3px; }
     .thumb-btn {
@@ -587,7 +600,7 @@
             <tr>
               <th>#</th>
               <th>Date</th>
-              <th>Location Name</th>
+              <th>Map Location &amp; Nickname</th>
               <th>Transit</th>
               <th>Photo</th>
               <th>Actions</th>
@@ -639,10 +652,15 @@
       </div>
       <div class="modal-body">
         <div class="city-suggestions">
-          <label>City or Place Name</label>
-          <input id="ins-label" placeholder="Search city (e.g. Salt Lake City, Maui, Tokyo)…" autocomplete="off" />
+          <label>Map Location (Pin)</label>
+          <input id="ins-label" placeholder="Search city (e.g. Bruges, Salt Lake City, Tokyo)…" autocomplete="off" />
           <div class="city-list hidden" id="ins-city-list"></div>
-          <div class="hint">Pick from offline city list or enter custom coordinates below.</div>
+          <div class="hint">Sets the marker location on the 3D globe (or enter custom coordinates below).</div>
+        </div>
+        <div style="margin-top: 12px;">
+          <label>Display Nickname (optional)</label>
+          <input id="ins-nickname" placeholder="e.g. Bruges, Belgium · Zion National Park · Mom's House" autocomplete="off" />
+          <div class="hint">Shown on the video &amp; photo card without changing the map marker. Leave blank to use the map location.</div>
         </div>
         <div class="grid-2" style="margin-top: 14px;">
           <div>
@@ -794,7 +812,7 @@ function wireCityAutocomplete(inputEl, listEl, onSelect, { floating = false } = 
         listEl.innerHTML = "";
         for (const c of (data.cities || [])) {
           const d = document.createElement("div");
-          d.textContent = c.label;
+          d.textContent = c.display_label || c.label;
           d.onmousedown = (ev) => {
             ev.preventDefault();
             listEl.classList.add("hidden");
@@ -1413,13 +1431,21 @@ wireCityAutocomplete(
 );
 
 // Insert stop modal city autocomplete
+document.getElementById("ins-label").addEventListener("input", () => {
+  document.getElementById("ins-lat").value = "";
+  document.getElementById("ins-lon").value = "";
+});
 wireCityAutocomplete(
   document.getElementById("ins-label"),
   document.getElementById("ins-city-list"),
   (c) => {
-    document.getElementById("ins-label").value = c.label;
+    document.getElementById("ins-label").value = c.map_location || c.label;
     document.getElementById("ins-lat").value = c.lat;
     document.getElementById("ins-lon").value = c.lon;
+    const nickEl = document.getElementById("ins-nickname");
+    if (c.nickname && !nickEl.value.trim()) {
+      nickEl.value = c.nickname;
+    }
   }
 );
 
@@ -1653,10 +1679,15 @@ function collectStopEdits() {
     const orig = (state.tripData.stops || [])[idx] || {};
     const lat = tr.dataset.lat !== undefined && tr.dataset.lat !== "" ? parseFloat(tr.dataset.lat) : null;
     const lon = tr.dataset.lon !== undefined && tr.dataset.lon !== "" ? parseFloat(tr.dataset.lon) : null;
+    const mapLoc = tr.querySelector(".edit-label").value.trim() || orig.map_location || orig.label || "";
+    const nickInput = tr.querySelector(".edit-nickname");
+    const nickname = nickInput ? nickInput.value.trim() : "";
     return {
       uid: tr.dataset.uid || orig.uid || null,
       index: idx,
-      label: tr.querySelector(".edit-label").value.trim() || orig.label || "",
+      label: nickname || mapLoc,
+      map_location: mapLoc,
+      nickname,
       lat: Number.isFinite(lat) ? lat : null,
       lon: Number.isFinite(lon) ? lon : null,
       start_date: tr.querySelector(".edit-date").value || (orig.start_date || "").slice(0, 10),
@@ -1744,6 +1775,8 @@ function renderStopsTable(tripData) {
          <div class="dist-sub">${legDist} ${units}</div>`;
 
     const homeTag = s.is_home_base ? `<div class="home-pill">Home Base</div>` : "";
+    const mapLocVal = s.map_location || s.label || "";
+    const nickVal = s.nickname || "";
     tr.innerHTML = `
       <td>
         <div class="order-cell">
@@ -1756,11 +1789,14 @@ function renderStopsTable(tripData) {
       </td>
       <td><input type="date" class="edit-date" value="${escAttr((s.start_date || "").slice(0, 10))}" /></td>
       <td>
-        <div class="city-suggestions">
-          <input class="edit-label" value="${escAttr(s.label)}" autocomplete="off" />
-          <div class="city-list hidden"></div>
+        <div class="loc-cell">
+          <div class="city-suggestions">
+            <input class="edit-label" value="${escAttr(mapLocVal)}" placeholder="Map pin location…" autocomplete="off" title="Map pin location (moves marker on the globe)" />
+            <div class="city-list hidden"></div>
+          </div>
+          <input class="edit-nickname" value="${escAttr(nickVal)}" placeholder="Display nickname (optional — shown in video)" autocomplete="off" title="Optional nickname shown in the video without moving the map pin" />
+          ${homeTag}
         </div>
-        ${homeTag}
       </td>
       <td>${modeHtml}</td>
       <td>
@@ -1803,6 +1839,7 @@ function renderStopsTable(tripData) {
       modeSel.onchange = () => syncItinerary(collectStopEdits(), "Updating route & saving…");
     }
     const labelInput = tr.querySelector(".edit-label");
+    const nickInput = tr.querySelector(".edit-nickname");
     const labelList = tr.querySelector(".city-list");
     let pickedSuggestion = false;
     labelInput.addEventListener("input", () => {
@@ -1814,9 +1851,12 @@ function renderStopsTable(tripData) {
       labelList,
       (c) => {
         pickedSuggestion = true;
-        labelInput.value = c.label;
+        labelInput.value = c.map_location || c.label;
         tr.dataset.lat = String(c.lat);
         tr.dataset.lon = String(c.lon);
+        if (c.nickname && !nickInput.value.trim()) {
+          nickInput.value = c.nickname;
+        }
         syncItinerary(collectStopEdits(), "Updating stop location & routes…");
       },
       { floating: true }
@@ -1828,6 +1868,7 @@ function renderStopsTable(tripData) {
       }
       syncItinerary(collectStopEdits(), "Updating stop location & routes…");
     };
+    nickInput.onchange = () => syncItinerary(collectStopEdits(), "Saving display nickname…");
     tr.querySelector(".edit-date").onchange = () => syncItinerary(collectStopEdits(), "Saving date edit…");
     tbody.appendChild(tr);
   });
@@ -1863,6 +1904,7 @@ function openInsertModal(afterIndex) {
     ? `Insert Stop After #${afterIndex + 1} (${prev.label})`
     : "Add Stop";
   document.getElementById("ins-label").value = "";
+  document.getElementById("ins-nickname").value = "";
   document.getElementById("ins-lat").value = "";
   document.getElementById("ins-lon").value = "";
   document.getElementById("ins-date").value = prev
@@ -1882,10 +1924,11 @@ document.getElementById("btn-close-insert").onclick = closeInsertModal;
 document.getElementById("btn-cancel-insert").onclick = closeInsertModal;
 
 document.getElementById("btn-confirm-insert").onclick = async () => {
-  const label = document.getElementById("ins-label").value.trim();
+  const mapLoc = document.getElementById("ins-label").value.trim();
+  const nickname = document.getElementById("ins-nickname").value.trim();
   const errEl = document.getElementById("ins-error");
-  if (!label) {
-    errEl.textContent = "Please enter or select a city/place name.";
+  if (!mapLoc) {
+    errEl.textContent = "Please enter or select a map location.";
     errEl.classList.remove("hidden");
     return;
   }
@@ -1894,7 +1937,9 @@ document.getElementById("btn-confirm-insert").onclick = async () => {
   const newStop = {
     uid: null,
     index: null,
-    label,
+    label: nickname || mapLoc,
+    map_location: mapLoc,
+    nickname,
     lat: latRaw !== "" ? parseFloat(latRaw) : null,
     lon: lonRaw !== "" ? parseFloat(lonRaw) : null,
     start_date: document.getElementById("ins-date").value || null,
@@ -1909,7 +1954,7 @@ document.getElementById("btn-confirm-insert").onclick = async () => {
   btn.disabled = true;
   errEl.classList.add("hidden");
   try {
-    await syncItinerary(edits, `Inserting ${label} & matching photos…`);
+    await syncItinerary(edits, `Inserting ${nickname || mapLoc} & matching photos…`);
     closeInsertModal();
   } catch (err) {
     errEl.textContent = err.message;

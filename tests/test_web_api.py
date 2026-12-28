@@ -726,3 +726,98 @@ def test_city_alias_search_and_separate_display_nickname(tmp_path: Path) -> None
         job_manager._jobs.clear()
         job_manager._jobs.update(old_jobs)
         job_manager.jobs_root = old_root
+
+
+def test_outro_summary_overrides_and_demo_portrait_landscape_photos(tmp_path: Path) -> None:
+    from PIL import Image
+
+    old_root = job_manager.jobs_root
+    old_jobs = dict(job_manager._jobs)
+    job_manager.jobs_root = tmp_path / "jobs"
+    job_manager.jobs_root.mkdir(parents=True, exist_ok=True)
+    job_manager._jobs.clear()
+    try:
+        client = TestClient(app)
+        scan_resp = client.post(
+            "/api/scan",
+            json={"source": "demo", "year": 2026, "show_photos": True, "units": "km"},
+        )
+        assert scan_resp.status_code == 200
+        job_id = scan_resp.json()["job_id"]
+        td = scan_resp.json()["trip_data"]
+        stops = td["stops"]
+        auto_km = td["summary"]["total_km"]
+        auto_flights = td["summary"]["total_flights"]
+
+        # 1. Verify demo photos include both landscape (w > h) and portrait (h > w) photos
+        job = job_manager.get_job(job_id)
+        assert job is not None and job.config is not None
+        orientations = set()
+        for s in stops:
+            rel = s.get("hero_photo_path") or ""
+            if not rel:
+                continue
+            p = job.config.photos_dir / rel.split("/")[-1]
+            with Image.open(p) as im:
+                w, h = im.size
+                orientations.add("landscape" if w > h else "portrait")
+        assert orientations == {"landscape", "portrait"}
+
+        # 2. Overwrite outro end-credit stats and verify summary updates while auto_summary is preserved
+        edits = [
+            {
+                "uid": s["uid"],
+                "index": s["index"],
+                "label": s["label"],
+                "map_location": s.get("map_location") or s["label"],
+                "nickname": s.get("nickname") or "",
+                "transport_mode": s["transport_mode"],
+                "skip_photo": s["skip_photo"],
+                "deleted": False,
+            }
+            for s in stops
+        ]
+        r1 = client.put(
+            f"/api/jobs/{job_id}/itinerary",
+            json={
+                "stops": edits,
+                "summary_overrides": {
+                    "total_km": 42000,
+                    "total_flights": 12,
+                    "total_cruises": 2,
+                    "unique_cities": 15,
+                    "furthest_city": "Bora Bora",
+                    "furthest_distance_km": 11500,
+                },
+            },
+        )
+        assert r1.status_code == 200, r1.text
+        td1 = r1.json()["trip_data"]
+        assert td1["summary"]["total_km"] == 42000
+        assert td1["summary"]["total_flights"] == 12
+        assert td1["summary"]["total_cruises"] == 2
+        assert td1["summary"]["unique_cities"] == 15
+        assert td1["summary"]["furthest_stop"] == {"city": "Bora Bora", "distance_km": 11500}
+        assert td1["auto_summary"]["total_km"] == auto_km
+        assert td1["auto_summary"]["total_flights"] == auto_flights
+
+        # 3. Verify overrides persist across restart & clear cleanly when reset to {}
+        job_manager._jobs.clear()
+        job_manager._load_persisted_jobs()
+        resumed = client.get(f"/api/jobs/{job_id}/resume").json()["trip_data"]
+        assert resumed["summary"]["total_km"] == 42000
+        assert resumed["summary_overrides"]["furthest_city"] == "Bora Bora"
+
+        r2 = client.put(
+            f"/api/jobs/{job_id}/itinerary",
+            json={"stops": edits, "summary_overrides": {}},
+        )
+        assert r2.status_code == 200
+        td2 = r2.json()["trip_data"]
+        assert td2["summary"]["total_km"] == auto_km
+        assert td2["summary"]["total_flights"] == auto_flights
+        assert td2["summary_overrides"] == {}
+    finally:
+        job_manager._jobs.clear()
+        job_manager._jobs.update(old_jobs)
+        job_manager.jobs_root = old_root

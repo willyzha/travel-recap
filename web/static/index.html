@@ -609,6 +609,53 @@
           <tbody id="stops-body"></tbody>
         </table>
       </div>
+
+      <details class="advanced-box" id="outro-overrides-box" style="margin-top: 14px;">
+        <summary>
+          <span>Customize Outro End-Credit Stats (Optional) <span id="outro-override-badge" class="home-pill hidden" style="margin-left: 8px; margin-top: 0;">Custom</span></span>
+        </summary>
+        <div class="advanced-body">
+          <div class="adv-toolbar">
+            <span class="hint" style="margin-top: 0;">Leave any field blank to use the auto-calculated value. Enter <code>0</code> to hide a transport stat on the final screen.</span>
+            <button class="btn btn-ghost btn-sm" id="btn-reset-outro-overrides" type="button">↺ Reset Stats to Auto</button>
+          </div>
+          <div class="grid-3">
+            <div>
+              <label>Total Distance (<span id="ov-dist-unit">km</span>)</label>
+              <input id="ov-total-dist" type="number" min="0" step="1" placeholder="Auto" />
+            </div>
+            <div>
+              <label>Flights</label>
+              <input id="ov-flights" type="number" min="0" step="1" placeholder="Auto" />
+            </div>
+            <div>
+              <label>Roadtrips</label>
+              <input id="ov-drives" type="number" min="0" step="1" placeholder="Auto" />
+            </div>
+            <div>
+              <label>Trains</label>
+              <input id="ov-trains" type="number" min="0" step="1" placeholder="Auto" />
+            </div>
+            <div>
+              <label>Cruises</label>
+              <input id="ov-cruises" type="number" min="0" step="1" placeholder="Auto" />
+            </div>
+            <div>
+              <label>Unique Cities</label>
+              <input id="ov-cities" type="number" min="0" step="1" placeholder="Auto" />
+            </div>
+            <div>
+              <label>Furthest Destination</label>
+              <input id="ov-furthest-city" type="text" placeholder="Auto" />
+            </div>
+            <div>
+              <label>Furthest Distance (<span id="ov-furthest-unit">km</span>)</label>
+              <input id="ov-furthest-dist" type="number" min="0" step="1" placeholder="Auto" />
+            </div>
+          </div>
+        </div>
+      </details>
+
       <div class="actions">
         <button class="btn btn-ghost" id="btn-live-preview" type="button">▶ Live Preview (Instant)</button>
         <button class="btn btn-ghost" id="btn-render-draft" type="button">⚡ Fast Draft MP4</button>
@@ -1698,7 +1745,68 @@ function collectStopEdits() {
   });
 }
 
-async function syncItinerary(edits, statusText = "Updating routes…") {
+function collectOutroOverrides() {
+  const units = document.getElementById("units").value || "km";
+  const factor = units === "mi" ? 0.621371192 : 1;
+  const parseIntOrNull = (id) => {
+    const raw = document.getElementById(id).value.trim();
+    if (raw === "") return null;
+    const n = parseInt(raw, 10);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  const parseDistKmOrNull = (id) => {
+    const raw = document.getElementById(id).value.trim();
+    if (raw === "") return null;
+    const n = parseFloat(raw);
+    return Number.isFinite(n) && n >= 0 ? Math.round((n / factor) * 100) / 100 : null;
+  };
+  const fcRaw = document.getElementById("ov-furthest-city").value.trim();
+  return {
+    total_km: parseDistKmOrNull("ov-total-dist"),
+    total_flights: parseIntOrNull("ov-flights"),
+    total_drives: parseIntOrNull("ov-drives"),
+    total_trains: parseIntOrNull("ov-trains"),
+    total_cruises: parseIntOrNull("ov-cruises"),
+    unique_cities: parseIntOrNull("ov-cities"),
+    furthest_city: fcRaw || null,
+    furthest_distance_km: parseDistKmOrNull("ov-furthest-dist"),
+  };
+}
+
+function renderOutroOverrides(tripData) {
+  const units = tripData.units || "km";
+  const factor = units === "mi" ? 0.621371192 : 1;
+  const autoSum = tripData.auto_summary || tripData.summary || {};
+  const ov = tripData.summary_overrides || {};
+
+  document.getElementById("ov-dist-unit").textContent = units;
+  document.getElementById("ov-furthest-unit").textContent = units;
+
+  const autoDist = Math.round((autoSum.total_km || 0) * factor);
+  const autoFur = autoSum.furthest_stop || { city: "", distance_km: 0 };
+  const autoFurDist = Math.round((autoFur.distance_km || 0) * factor);
+
+  const setField = (id, val, ph) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.placeholder = ph;
+    el.value = (val !== undefined && val !== null && val !== "") ? String(val) : "";
+  };
+
+  setField("ov-total-dist", ov.total_km != null ? Math.round(ov.total_km * factor) : "", `Auto: ${autoDist.toLocaleString("en-US")}`);
+  setField("ov-flights", ov.total_flights != null ? ov.total_flights : "", `Auto: ${autoSum.total_flights || 0}`);
+  setField("ov-drives", ov.total_drives != null ? ov.total_drives : "", `Auto: ${autoSum.total_drives || 0}`);
+  setField("ov-trains", ov.total_trains != null ? ov.total_trains : "", `Auto: ${autoSum.total_trains || 0}`);
+  setField("ov-cruises", ov.total_cruises != null ? ov.total_cruises : "", `Auto: ${autoSum.total_cruises || 0}`);
+  setField("ov-cities", ov.unique_cities != null ? ov.unique_cities : "", `Auto: ${autoSum.unique_cities || 0}`);
+  setField("ov-furthest-city", ov.furthest_city || "", autoFur.city ? `Auto: ${autoFur.city}` : "Auto");
+  setField("ov-furthest-dist", ov.furthest_distance_km != null ? Math.round(ov.furthest_distance_km * factor) : "", `Auto: ${autoFurDist.toLocaleString("en-US")}`);
+
+  const hasCustom = Object.keys(ov).length > 0;
+  document.getElementById("outro-override-badge").classList.toggle("hidden", !hasCustom);
+}
+
+async function syncItinerary(edits, statusText = "Updating routes…", overridePayload = undefined) {
   const el = document.getElementById("edit-status");
   el.className = "status-line";
   el.textContent = statusText;
@@ -1712,6 +1820,7 @@ async function syncItinerary(edits, statusText = "Updating routes…") {
       theme: document.getElementById("theme").value,
       show_photos: document.getElementById("show-photos").value === "true",
       stops: edits,
+      summary_overrides: overridePayload !== undefined ? overridePayload : collectOutroOverrides(),
     }),
   });
   const data = await res.json();
@@ -1748,6 +1857,7 @@ function renderStopsTable(tripData) {
   if (sum.total_cruises) parts.push(pluralize(sum.total_cruises, "cruise", "cruises"));
   parts.push(pluralize(sum.unique_cities || 0, "city", "cities"));
   document.getElementById("summary-line").textContent = parts.join(" · ");
+  renderOutroOverrides(tripData);
 
   const tbody = document.getElementById("stops-body");
   tbody.innerHTML = "";
@@ -1873,6 +1983,25 @@ function renderStopsTable(tripData) {
     tbody.appendChild(tr);
   });
 }
+
+// Outro end-credit stat override controls
+[
+  "ov-total-dist", "ov-flights", "ov-drives", "ov-trains",
+  "ov-cruises", "ov-cities", "ov-furthest-city", "ov-furthest-dist",
+].forEach((id) => {
+  const el = document.getElementById(id);
+  if (el) {
+    el.onchange = () => {
+      if (state.jobId && state.tripData) {
+        syncItinerary(collectStopEdits(), "Updating outro stats…");
+      }
+    };
+  }
+});
+document.getElementById("btn-reset-outro-overrides").onclick = () => {
+  if (!state.jobId || !state.tripData) return;
+  syncItinerary(collectStopEdits(), "Resetting outro stats to auto…", {});
+};
 
 // Step 2 toolbar buttons
 document.getElementById("btn-add-stop").onclick = () => {

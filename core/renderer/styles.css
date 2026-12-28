@@ -138,7 +138,6 @@ body.theme-editorial #photo-card {
 body.theme-editorial .photo-frame {
   position: relative;
   width: 100%;
-  aspect-ratio: 4 / 3;
   border-radius: 2px;
   overflow: hidden;
   background: #1a1816;
@@ -512,7 +511,6 @@ body.theme-apple #photo-card {
 body.theme-apple .photo-frame {
   position: relative;
   width: 100%;
-  aspect-ratio: 4 / 3;
   border-radius: clamp(10px, 2vmin, 22px);
   overflow: hidden;
   background: #0a0c10;
@@ -809,7 +807,7 @@ body.theme-apple .stat-furthest-dist {
 #photo-img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
   transform-origin: center center;
   will-change: transform;

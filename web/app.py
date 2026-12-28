@@ -154,6 +154,17 @@ class StopEdit(BaseModel):
     deleted: bool = False
 
 
+class SummaryOverrides(BaseModel):
+    total_km: Optional[float] = Field(None, ge=0.0)
+    total_flights: Optional[int] = Field(None, ge=0)
+    total_drives: Optional[int] = Field(None, ge=0)
+    total_trains: Optional[int] = Field(None, ge=0)
+    total_cruises: Optional[int] = Field(None, ge=0)
+    unique_cities: Optional[int] = Field(None, ge=0)
+    furthest_city: Optional[str] = None
+    furthest_distance_km: Optional[float] = Field(None, ge=0.0)
+
+
 class ItineraryUpdateRequest(BaseModel):
     title: Optional[str] = None
     subtitle: Optional[str] = None
@@ -161,6 +172,7 @@ class ItineraryUpdateRequest(BaseModel):
     theme: Optional[str] = Field(None, pattern="^(editorial|apple)$")
     show_photos: Optional[bool] = None
     stops: List[StopEdit]
+    summary_overrides: Optional[SummaryOverrides] = None
 
 
 class StopPhotoRequest(BaseModel):
@@ -902,6 +914,43 @@ def _stop_matches_home_base(
     return False
 
 
+def _apply_summary_overrides(trip_data: Dict[str, Any], raw_overrides: Optional[Dict[str, Any]]) -> None:
+    """Preserve auto-calculated summary and apply any user-supplied outro credit stat overrides."""
+    base_summary = copy.deepcopy(trip_data.get("summary") or {})
+    trip_data["auto_summary"] = copy.deepcopy(base_summary)
+
+    cleaned: Dict[str, Any] = {}
+    if isinstance(raw_overrides, dict):
+        for k in ("total_flights", "total_drives", "total_trains", "total_cruises", "unique_cities"):
+            v = raw_overrides.get(k)
+            if v is not None:
+                cleaned[k] = max(0, int(v))
+        for k in ("total_km", "furthest_distance_km"):
+            v = raw_overrides.get(k)
+            if v is not None:
+                cleaned[k] = max(0.0, float(v))
+        fc = raw_overrides.get("furthest_city")
+        if isinstance(fc, str) and fc.strip():
+            cleaned["furthest_city"] = fc.strip()
+
+    trip_data["summary_overrides"] = cleaned
+    if not cleaned:
+        return
+
+    summary = trip_data.setdefault("summary", {})
+    if "total_km" in cleaned:
+        summary["total_km"] = int(round(cleaned["total_km"]))
+    for k in ("total_flights", "total_drives", "total_trains", "total_cruises", "unique_cities"):
+        if k in cleaned:
+            summary[k] = cleaned[k]
+    furthest = dict(summary.get("furthest_stop") or {"city": "N/A", "distance_km": 0})
+    if "furthest_city" in cleaned:
+        furthest["city"] = cleaned["furthest_city"]
+    if "furthest_distance_km" in cleaned:
+        furthest["distance_km"] = int(round(cleaned["furthest_distance_km"]))
+    summary["furthest_stop"] = furthest
+
+
 @app.put("/api/jobs/{job_id}/itinerary")
 def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]:
     job = job_manager.get_job(job_id)
@@ -1136,6 +1185,12 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
         home_bases=cfg.home_bases,
     )
     enrich_road_routes(updated, cfg)
+    overrides_payload = (
+        req.summary_overrides.model_dump()
+        if req.summary_overrides is not None
+        else job.trip_data.get("summary_overrides")
+    )
+    _apply_summary_overrides(updated, overrides_payload)
     cfg.trip_data_path.write_text(json.dumps(updated, indent=2), encoding="utf-8")
     job.trip_data = updated
     job.updated_at = time.time()

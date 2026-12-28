@@ -588,6 +588,7 @@
 
     // Preload all hero photos + bundled editorial fonts so frame 0 is razor-sharp
     const preloadedImages = new Map();
+    const preloadedPhotoMeta = new Map();
     await Promise.all([
       document.fonts ? document.fonts.ready : Promise.resolve(),
       ...stops.map((stop) => {
@@ -602,7 +603,15 @@
         return new Promise((resolve) => {
           const img = new Image();
           img.onload = () => {
+            const natW = img.naturalWidth || 4;
+            const natH = img.naturalHeight || 3;
             preloadedImages.set(stop.index, url);
+            preloadedPhotoMeta.set(stop.index, {
+              url,
+              width: natW,
+              height: natH,
+              aspect: clamp(natW / Math.max(1, natH), 0.42, 2.6),
+            });
             resolve();
           };
           img.onerror = () => resolve();
@@ -804,6 +813,7 @@
     // DOM handles
     const elVignette = document.getElementById("vignette");
     const elPhotoCard = document.getElementById("photo-card");
+    const elPhotoFrame = elPhotoCard ? elPhotoCard.querySelector(".photo-frame") : null;
     const elPhotoImg = document.getElementById("photo-img");
     const elPhotoCity = document.getElementById("photo-city");
     const elPhotoSub = document.getElementById("photo-sub");
@@ -834,16 +844,18 @@
     const elStatTrains = document.getElementById("stat-trains");
     const elStatBoxCruises = document.getElementById("stat-box-cruises");
     const elStatCruises = document.getElementById("stat-cruises");
+    const elStatBoxCities = document.getElementById("stat-box-cities");
     const elStatCities = document.getElementById("stat-cities");
     const elLabelFlights = document.getElementById("label-flights");
     const elLabelDrives = document.getElementById("label-drives");
     const elLabelTrains = document.getElementById("label-trains");
     const elLabelCruises = document.getElementById("label-cruises");
     const elLabelCities = document.getElementById("label-cities");
+    const elOutroFurthest = document.querySelector(".outro-furthest");
     const elStatFurthestCity = document.getElementById("stat-furthest-city");
     const elStatFurthestDist = document.getElementById("stat-furthest-dist");
 
-    // Set singular/plural labels & hide any transport mode with 0 legs so the grid reflows cleanly
+    // Set singular/plural labels & hide any stat with 0 so the grid reflows cleanly
     const finalFlights = summary.total_flights || 0;
     const finalDrives = summary.total_drives || 0;
     const finalTrains = summary.total_trains || 0;
@@ -859,16 +871,20 @@
     if (elStatBoxDrives) elStatBoxDrives.classList.toggle("is-empty", finalDrives <= 0);
     if (elStatBoxTrains) elStatBoxTrains.classList.toggle("is-empty", finalTrains <= 0);
     if (elStatBoxCruises) elStatBoxCruises.classList.toggle("is-empty", finalCruises <= 0);
-    const visibleStatCols =
+    if (elStatBoxCities) elStatBoxCities.classList.toggle("is-empty", finalCities <= 0);
+    const visibleStatCols = Math.max(
+      1,
       (finalFlights > 0 ? 1 : 0) +
-      (finalDrives > 0 ? 1 : 0) +
-      (finalTrains > 0 ? 1 : 0) +
-      (finalCruises > 0 ? 1 : 0) +
-      1;
+        (finalDrives > 0 ? 1 : 0) +
+        (finalTrains > 0 ? 1 : 0) +
+        (finalCruises > 0 ? 1 : 0) +
+        (finalCities > 0 ? 1 : 0)
+    );
     elStatsGrid.style.setProperty("--stat-cols", String(visibleStatCols));
     elStatsGrid.dataset.statCols = String(visibleStatCols);
 
     let currentPhotoSrc = "";
+    let currentPhotoLayoutKey = "";
 
     const timelineStartFrac = stops.length ? dateProgressInYear(stops[0].start_date, year) : 0;
     const timelineEndFrac = stops.length
@@ -886,25 +902,75 @@
       return base * zoomScale;
     }
 
-    function computePhotoFramePadding(weight, isPortrait) {
-      // Shift destination pin cleanly into the open map space not occupied by the photo card:
-      // Portrait: photo occupies bottom ~46% -> center pin in upper open half (padding.bottom)
-      // Landscape: photo occupies right ~38% -> center pin in open left two-thirds (padding.right)
+    function computePhotoCardLayout(stop, isPortrait) {
+      // Fit the photo's original natural aspect ratio inside safe viewport bounds with zero cropping.
+      const W = window.innerWidth;
+      const H = window.innerHeight;
+      const vmin = Math.min(W, H);
+      const meta = stop ? preloadedPhotoMeta.get(stop.index) : null;
+      const ar = meta ? meta.aspect : 4 / 3;
+
+      const padSide = IS_EDITORIAL ? clamp(vmin * 0.015, 6, 18) : 0;
+      const padTop = padSide;
+      const padBot = IS_EDITORIAL ? clamp(vmin * 0.02, 9, 26) : 0;
+      const metaH = clamp(vmin * 0.056, 24, 62);
+
+      let maxFrameW;
+      let maxFrameH;
+      if (isPortrait) {
+        maxFrameW = Math.min(W * 0.82, 820) - padSide * 2;
+        maxFrameH = Math.min(H * 0.44, 840) - metaH - padTop - padBot;
+      } else {
+        maxFrameW = Math.min(W * 0.42, 760) - padSide * 2;
+        maxFrameH = Math.min(H * 0.68, 720) - metaH - padTop - padBot;
+      }
+
+      maxFrameW = Math.max(80, maxFrameW);
+      maxFrameH = Math.max(80, maxFrameH);
+
+      let frameW = maxFrameW;
+      let frameH = frameW / ar;
+      if (frameH > maxFrameH) {
+        frameH = maxFrameH;
+        frameW = frameH * ar;
+      }
+
+      const cardW = Math.round(frameW + padSide * 2);
+      const cardH = Math.round(frameH + padTop + padBot + metaH);
+      return {
+        frameW: Math.round(frameW),
+        frameH: Math.round(frameH),
+        cardW,
+        cardH,
+        ar,
+      };
+    }
+
+    function computePhotoFramePadding(weight, isPortrait, stop) {
+      // Shift destination pin cleanly into the open map space not occupied by the photo card,
+      // adapting automatically to landscape vs portrait photo dimensions!
       const k = clamp(weight, 0, 1);
       if (k <= 0.001) return { top: 0, bottom: 0, left: 0, right: 0 };
+      const W = window.innerWidth;
+      const H = window.innerHeight;
+      const layout = computePhotoCardLayout(stop, isPortrait);
       if (isPortrait) {
+        const bottomGap = clamp(H * 0.126, 72, 244);
+        const occupiedH = clamp(layout.cardH + bottomGap + 12, H * 0.34, H * 0.56);
         return {
           top: 0,
-          bottom: Math.round(window.innerHeight * 0.46 * k),
+          bottom: Math.round(occupiedH * k),
           left: 0,
           right: 0,
         };
       }
+      const rightGap = clamp(W * 0.04, 18, 72);
+      const occupiedW = clamp(layout.cardW + rightGap + 18, W * 0.25, W * 0.46);
       return {
         top: 0,
-        bottom: Math.round(window.innerHeight * 0.08 * k),
+        bottom: Math.round(H * 0.08 * k),
         left: 0,
-        right: Math.round(window.innerWidth * 0.37 * k),
+        right: Math.round(occupiedW * k),
       };
     }
 
@@ -1504,8 +1570,18 @@
         elStatCities.textContent = Math.round(finalCities * countU).toLocaleString("en-US");
 
         const furthest = summary.furthest_stop || { city: "—", distance_km: 0 };
-        elStatFurthestCity.textContent = furthest.city || "—";
-        elStatFurthestDist.textContent = `${Math.round((furthest.distance_km || 0) * distFactor * countU).toLocaleString("en-US")} ${unitLabel} away`;
+        const hasFurthestCity = Boolean(furthest.city && String(furthest.city).trim() && furthest.city !== "—");
+        if (elOutroFurthest) elOutroFurthest.classList.toggle("is-empty", !hasFurthestCity);
+        if (hasFurthestCity) {
+          elStatFurthestCity.textContent = furthest.city;
+          const fDist = Number(furthest.distance_km || 0);
+          if (fDist > 0) {
+            elStatFurthestDist.classList.remove("is-empty");
+            elStatFurthestDist.textContent = `${Math.round(fDist * distFactor * countU).toLocaleString("en-US")} ${unitLabel} away`;
+          } else {
+            elStatFurthestDist.classList.add("is-empty");
+          }
+        }
 
         showPins = true;
         showAllLabels = true;
@@ -1566,7 +1642,7 @@
         // Shift globe cleanly into the bottom pane (Portrait) or right pane (Landscape) with balanced margins
         // Also smoothly transition from any photo-stop padding on the final stop so there's zero jump into outro!
         const lastHasPhoto = stopHasVisiblePhoto(lastStop);
-        const startPad = computePhotoFramePadding(lastHasPhoto ? 1 : 0, isPortrait);
+        const startPad = computePhotoFramePadding(lastHasPhoto ? 1 : 0, isPortrait, lastStop);
         const endPad = isPortrait
           ? {
               top: Math.round(window.innerHeight * 0.39),
@@ -1652,7 +1728,7 @@
           const baseZoom = computeStopZoom(stop, isPortrait);
           const isSpotlight = Boolean(activeSeg.hasPhoto || activeSeg.isDestinationSpotlight);
           const zoomPulse = isSpotlight ? Math.sin(Math.PI * u) * 0.16 : 0;
-          const dwellPad = computePhotoFramePadding(activeSeg.hasPhoto ? 1 : 0, isPortrait);
+          const dwellPad = computePhotoFramePadding(activeSeg.hasPhoto ? 1 : 0, isPortrait, stop);
           map.jumpTo({
             center: [stop.lon, stop.lat],
             zoom: baseZoom + zoomPulse,
@@ -1673,6 +1749,17 @@
             elPhotoCard.classList.remove("hidden");
             elPhotoCard.style.opacity = cardAlpha.toFixed(4);
 
+            const layout = computePhotoCardLayout(stop, isPortrait);
+            const layoutKey = `${stop.index}:${layout.cardW}x${layout.frameH}:${isPortrait ? 1 : 0}`;
+            if (currentPhotoLayoutKey !== layoutKey) {
+              elPhotoCard.style.width = `${layout.cardW}px`;
+              if (elPhotoFrame) {
+                elPhotoFrame.style.width = `${layout.frameW}px`;
+                elPhotoFrame.style.height = `${layout.frameH}px`;
+              }
+              currentPhotoLayoutKey = layoutKey;
+            }
+
             const liftY = lerp(24, 0, easeOutCubic(clamp(u / 0.16, 0, 1))) + lerp(0, 10, clamp((u - 0.87) / 0.13, 0, 1));
             const scale = lerp(0.96, 1.0, easeOutCubic(clamp(u / 0.16, 0, 1)));
             // Subtle organic alternating film-print angle in editorial theme
@@ -1688,8 +1775,8 @@
               elPhotoImg.src = photoUrl;
               currentPhotoSrc = photoUrl;
             }
-            // Gentle editorial zoom-out settle (1.045 -> 1.00) feels calmer and more cinematic than raw zoom-in
-            elPhotoImg.style.transform = `scale(${lerp(1.045, 1.0, easeOutCubic(u)).toFixed(4)})`;
+            // Keep original framing uncropped (card lift + scale provides smooth cinematic motion)
+            elPhotoImg.style.transform = "none";
             elPhotoCity.textContent = stop.label;
             elPhotoSub.textContent = formatMonthYear(stop.start_date);
           } else if (activeSeg.isDestinationSpotlight) {
@@ -1739,7 +1826,8 @@
           const toHasPhoto = stopHasVisiblePhoto(activeSeg.toStop);
           const departPadWeight = fromHasPhoto ? (1 - easeInOutCubic(clamp(rawU / 0.36, 0, 1))) : 0;
           const arrivePadWeight = toHasPhoto ? easeInOutCubic(clamp((rawU - 0.62) / 0.38, 0, 1)) : 0;
-          const travelPad = computePhotoFramePadding(Math.max(departPadWeight, arrivePadWeight), isPortrait);
+          const travelPadStop = arrivePadWeight >= departPadWeight ? activeSeg.toStop : activeSeg.fromStop;
+          const travelPad = computePhotoFramePadding(Math.max(departPadWeight, arrivePadWeight), isPortrait, travelPadStop);
           map.jumpTo({
             center: currLL,
             zoom: camZoom,

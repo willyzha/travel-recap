@@ -24,12 +24,12 @@
     <td align="center" width="64%">
       <strong>Horizontal (16:9 — Widescreen / TV / YouTube)</strong><br /><br />
       <img src="docs/demo.webp" alt="Travel Recap 16:9 horizontal animation preview" width="520" /><br />
-      <sub><a href="docs/sample-travel-recap.mp4">Download 18 fps Horizontal MP4 (6.3 MB)</a></sub>
+      <sub><a href="docs/sample-travel-recap.mp4">Download 18 fps Horizontal MP4 (6.2 MB)</a></sub>
     </td>
     <td align="center" width="36%">
       <strong>Vertical (9:16 — Reels / Stories / Phones)</strong><br /><br />
       <img src="docs/demo-vertical.webp" alt="Travel Recap 9:16 vertical animation preview" width="230" /><br />
-      <sub><a href="docs/sample-travel-recap-vertical.mp4">Download 18 fps Vertical MP4 (6.3 MB)</a></sub>
+      <sub><a href="docs/sample-travel-recap-vertical.mp4">Download 18 fps Vertical MP4 (6.4 MB)</a></sub>
     </td>
   </tr>
 </table>

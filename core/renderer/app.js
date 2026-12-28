@@ -1313,12 +1313,13 @@
           arcCtx.lineCap = "round";
           arcCtx.lineJoin = "round";
 
-          // Subtle dotted ground shadow trace
-          arcCtx.setLineDash([3, 7]);
-          arcCtx.strokeStyle = leg.isActive ? "rgba(125, 211, 252, 0.40)" : "rgba(125, 211, 252, 0.22)";
-          arcCtx.lineWidth = leg.isActive ? 1.8 : 1.2;
+          // Soft dark ground shadow cast beneath the elevated flight arc (two-pass penumbra)
+          arcCtx.strokeStyle = leg.isActive ? "rgba(2, 6, 14, 0.16)" : "rgba(2, 6, 14, 0.08)";
+          arcCtx.lineWidth = leg.isActive ? 9.0 : 6.0;
           strokeVisibleSegments(groundPts, maxJumpPx);
-          arcCtx.setLineDash([]);
+          arcCtx.strokeStyle = leg.isActive ? "rgba(2, 6, 14, 0.30)" : "rgba(2, 6, 14, 0.15)";
+          arcCtx.lineWidth = leg.isActive ? 4.2 : 2.8;
+          strokeVisibleSegments(groundPts, maxJumpPx);
 
           // Crisp dark ink casing for high contrast over clouds, snow, ocean & desert
           arcCtx.strokeStyle = leg.isActive ? "rgba(8, 12, 20, 0.74)" : "rgba(8, 12, 20, 0.56)";

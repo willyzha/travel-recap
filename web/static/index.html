@@ -764,8 +764,25 @@ function escAttr(s) {
   return String(s || "").replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 }
 
-function wireCityAutocomplete(inputEl, listEl, onSelect) {
+function wireCityAutocomplete(inputEl, listEl, onSelect, { floating = false } = {}) {
   let timer = null;
+  const positionFloating = () => {
+    if (!floating) return;
+    const rect = inputEl.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom - 12;
+    listEl.style.position = "fixed";
+    listEl.style.left = `${Math.max(8, rect.left)}px`;
+    listEl.style.width = `${Math.max(rect.width, 230)}px`;
+    listEl.style.right = "auto";
+    listEl.style.zIndex = "95";
+    if (spaceBelow < 160 && rect.top > 200) {
+      listEl.style.top = "auto";
+      listEl.style.bottom = `${window.innerHeight - rect.top + 4}px`;
+    } else {
+      listEl.style.bottom = "auto";
+      listEl.style.top = `${rect.bottom + 4}px`;
+    }
+  };
   inputEl.addEventListener("input", (e) => {
     clearTimeout(timer);
     const q = e.target.value.trim();
@@ -778,21 +795,41 @@ function wireCityAutocomplete(inputEl, listEl, onSelect) {
         for (const c of (data.cities || [])) {
           const d = document.createElement("div");
           d.textContent = c.label;
-          d.onclick = () => {
-            onSelect(c);
+          d.onmousedown = (ev) => {
+            ev.preventDefault();
             listEl.classList.add("hidden");
+            onSelect(c);
           };
           listEl.appendChild(d);
         }
-        listEl.classList.toggle("hidden", !listEl.children.length);
+        if (listEl.children.length) {
+          positionFloating();
+          listEl.classList.remove("hidden");
+        } else {
+          listEl.classList.add("hidden");
+        }
       } catch (_) {}
     }, 170);
   });
-  document.addEventListener("click", (ev) => {
+  const onDocClick = (ev) => {
+    if (!inputEl.isConnected) {
+      document.removeEventListener("click", onDocClick);
+      if (floating) window.removeEventListener("scroll", onWinScroll, true);
+      return;
+    }
     if (!inputEl.contains(ev.target) && !listEl.contains(ev.target)) {
       listEl.classList.add("hidden");
     }
-  });
+  };
+  const onWinScroll = () => {
+    if (!inputEl.isConnected) {
+      window.removeEventListener("scroll", onWinScroll, true);
+      return;
+    }
+    if (!listEl.classList.contains("hidden")) listEl.classList.add("hidden");
+  };
+  document.addEventListener("click", onDocClick);
+  if (floating) window.addEventListener("scroll", onWinScroll, true);
 }
 
 async function init() {
@@ -1614,10 +1651,14 @@ function collectStopEdits() {
   return rows.map((tr) => {
     const idx = parseInt(tr.dataset.idx, 10);
     const orig = (state.tripData.stops || [])[idx] || {};
+    const lat = tr.dataset.lat !== undefined && tr.dataset.lat !== "" ? parseFloat(tr.dataset.lat) : null;
+    const lon = tr.dataset.lon !== undefined && tr.dataset.lon !== "" ? parseFloat(tr.dataset.lon) : null;
     return {
       uid: tr.dataset.uid || orig.uid || null,
       index: idx,
       label: tr.querySelector(".edit-label").value.trim() || orig.label || "",
+      lat: Number.isFinite(lat) ? lat : null,
+      lon: Number.isFinite(lon) ? lon : null,
       start_date: tr.querySelector(".edit-date").value || (orig.start_date || "").slice(0, 10),
       transport_mode: tr.querySelector(".edit-mode") ? tr.querySelector(".edit-mode").value : null,
       skip_photo: Boolean(orig.skip_photo),
@@ -1715,7 +1756,10 @@ function renderStopsTable(tripData) {
       </td>
       <td><input type="date" class="edit-date" value="${escAttr((s.start_date || "").slice(0, 10))}" /></td>
       <td>
-        <input class="edit-label" value="${escAttr(s.label)}" />
+        <div class="city-suggestions">
+          <input class="edit-label" value="${escAttr(s.label)}" autocomplete="off" />
+          <div class="city-list hidden"></div>
+        </div>
         ${homeTag}
       </td>
       <td>${modeHtml}</td>
@@ -1758,7 +1802,32 @@ function renderStopsTable(tripData) {
     if (modeSel) {
       modeSel.onchange = () => syncItinerary(collectStopEdits(), "Updating route & saving…");
     }
-    tr.querySelector(".edit-label").onchange = () => syncItinerary(collectStopEdits(), "Saving stop rename…");
+    const labelInput = tr.querySelector(".edit-label");
+    const labelList = tr.querySelector(".city-list");
+    let pickedSuggestion = false;
+    labelInput.addEventListener("input", () => {
+      delete tr.dataset.lat;
+      delete tr.dataset.lon;
+    });
+    wireCityAutocomplete(
+      labelInput,
+      labelList,
+      (c) => {
+        pickedSuggestion = true;
+        labelInput.value = c.label;
+        tr.dataset.lat = String(c.lat);
+        tr.dataset.lon = String(c.lon);
+        syncItinerary(collectStopEdits(), "Updating stop location & routes…");
+      },
+      { floating: true }
+    );
+    labelInput.onchange = () => {
+      if (pickedSuggestion) {
+        pickedSuggestion = false;
+        return;
+      }
+      syncItinerary(collectStopEdits(), "Updating stop location & routes…");
+    };
     tr.querySelector(".edit-date").onchange = () => syncItinerary(collectStopEdits(), "Saving date edit…");
     tbody.appendChild(tr);
   });

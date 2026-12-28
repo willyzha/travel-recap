@@ -1603,34 +1603,100 @@ def export_editable_itinerary(trip_data: Dict[str, Any], dest_path: Path) -> Pat
     return dest_path
 
 
+CA_ADMIN1_TO_ABBR: Dict[str, str] = {
+    "01": "AB",
+    "02": "BC",
+    "03": "MB",
+    "04": "NB",
+    "05": "NL",
+    "07": "NS",
+    "08": "ON",
+    "09": "PE",
+    "10": "QC",
+    "11": "SK",
+    "12": "YT",
+    "13": "NT",
+    "14": "NU",
+}
+_US_STATE_FOLDED_TO_ABBR: Dict[str, str] = {k.lower(): v.lower() for k, v in US_STATE_ABBR.items()}
+_CA_PROV_FOLDED_TO_ABBR: Dict[str, str] = {k.lower(): v.lower() for k, v in CA_PROVINCE_ABBR.items()}
+
+
 def _resolve_stop_coords(
     label: str, lat: Optional[float], lon: Optional[float], config: Config
 ) -> Tuple[float, float, str, str, str]:
     low = label.strip().lower()
+    raw_parts = [p.strip() for p in label.split(",") if p.strip()]
+    target_city = _fold_text(raw_parts[0]) if raw_parts else ""
+    target_qualifiers = [_fold_text(p) for p in raw_parts[1:]]
+
     if lat is None or lon is None:
         for hb in config.home_bases:
-            if hb.name.lower() == low or hb.name.split(",")[0].strip().lower() == low.split(",")[0].strip():
+            hb_parts = [p.strip() for p in hb.name.split(",") if p.strip()]
+            hb_city = _fold_text(hb_parts[0]) if hb_parts else ""
+            hb_full = _fold_text(hb.name)
+            city_matches = (
+                target_city == hb_city
+                or f"{target_city} city" == hb_city
+                or target_city == f"{hb_city} city"
+            )
+            if _fold_text(label) == hb_full or (city_matches and not target_qualifiers):
                 lat, lon = hb.lat, hb.lon
                 break
-    if lat is None or lon is None:
-        target_city = _fold_text(low.split(",")[0])
-        target_region = _fold_text(low.split(",")[1]) if "," in low else ""
-        best_match = None
-        best_pop = -1
-        for c in _get_geo_index()["cities"]:
-            if _fold_text(str(c.get("name", ""))) != target_city:
-                continue
-            cc_c = str(c.get("countrycode", "")).upper()
-            adm1_c = _fold_text(str(c.get("admin1code", "")))
-            country_c = _fold_text(_country_label(cc_c))
-            if target_region and target_region not in {adm1_c, cc_c.lower(), country_c}:
-                continue
-            pop = int(c.get("population") or 0)
-            if pop > best_pop:
-                best_pop = pop
-                best_match = c
-        if best_match is not None:
-            lat, lon = float(best_match["latitude"]), float(best_match["longitude"])
+            if city_matches and target_qualifiers:
+                hb_quals = {_fold_text(p) for p in hb_parts[1:]}
+                expanded_quals = {
+                    _US_STATE_FOLDED_TO_ABBR.get(q, _CA_PROV_FOLDED_TO_ABBR.get(q, q))
+                    for q in target_qualifiers
+                }
+                if expanded_quals & hb_quals:
+                    lat, lon = hb.lat, hb.lon
+                    break
+
+    if (lat is None or lon is None) and target_city:
+        candidate_names = [target_city]
+        if not target_city.endswith(" city"):
+            candidate_names.append(f"{target_city} city")
+
+        for cand_name in candidate_names:
+            best_match = None
+            best_pop = -1
+            for c in _get_geo_index()["cities"]:
+                if _fold_text(str(c.get("name", ""))) != cand_name:
+                    continue
+                cc_c = str(c.get("countrycode", "")).upper()
+                adm1_raw = str(c.get("admin1code", "")).strip()
+                adm1_c = _fold_text(adm1_raw)
+                country_c = _fold_text(_country_label(cc_c))
+                valid_tokens = {adm1_c, cc_c.lower(), country_c}
+                if cc_c == "US":
+                    valid_tokens.update({"us", "usa", "united states"})
+                elif cc_c == "CA":
+                    prov_abbr = CA_ADMIN1_TO_ABBR.get(adm1_raw, "").lower()
+                    if prov_abbr:
+                        valid_tokens.add(prov_abbr)
+                    valid_tokens.add("canada")
+                elif cc_c == "GB":
+                    valid_tokens.update({"uk", "united kingdom", "great britain", "england", "scotland", "wales"})
+
+                if target_qualifiers:
+                    ok = True
+                    for q in target_qualifiers:
+                        q_norm = _US_STATE_FOLDED_TO_ABBR.get(q, _CA_PROV_FOLDED_TO_ABBR.get(q, q))
+                        if q not in valid_tokens and q_norm not in valid_tokens:
+                            ok = False
+                            break
+                    if not ok:
+                        continue
+
+                pop = int(c.get("population") or 0)
+                if pop > best_pop:
+                    best_pop = pop
+                    best_match = c
+            if best_match is not None:
+                lat, lon = float(best_match["latitude"]), float(best_match["longitude"])
+                break
+
     if lat is None or lon is None:
         raise ValueError(
             f"Manual stop '{label}' is missing lat/lon and did not match a known GeoNames city. "
@@ -1643,9 +1709,13 @@ def _resolve_stop_coords(
     cc = "US"
     if len(parts) >= 2:
         last_low = parts[-1].lower()
-        if last_low == "canada":
+        if last_low == "canada" or region.upper() in CA_PROVINCE_ABBR.values():
             cc = "CA"
-        elif last_low in {"usa", "united states", "us"} or region.upper() in US_STATE_ABBR.values():
+        elif (
+            last_low in {"usa", "united states", "us"}
+            or region.upper() in US_STATE_ABBR.values()
+            or region.lower() in _US_STATE_FOLDED_TO_ABBR
+        ):
             cc = "US"
         else:
             for code, info in _get_geo_index()["countries"].items():

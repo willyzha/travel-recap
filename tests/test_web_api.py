@@ -508,3 +508,114 @@ def test_live_preview_endpoints(tmp_path: Path) -> None:
         assert len(td_resp.json()["stops"]) >= 4
     finally:
         job_manager.jobs_root = old_root
+
+
+def test_edit_stop_location_updates_coords_and_home_base_tag(tmp_path: Path) -> None:
+    from core.clustering import _resolve_stop_coords
+    from core.config import Config
+
+    cfg = Config()
+    # Verify enhanced offline city geocoding handles aliases, full state names & Canadian provinces
+    ny_lat, ny_lon, _, _, ny_cc = _resolve_stop_coords("New York, NY", None, None, cfg)
+    assert abs(ny_lat - 40.7128) < 0.1 and abs(ny_lon - (-74.006)) < 0.1 and ny_cc == "US"
+    mia_lat, mia_lon, _, _, mia_cc = _resolve_stop_coords("Miami, Florida", None, None, cfg)
+    assert abs(mia_lat - 25.77) < 0.2 and abs(mia_lon - (-80.19)) < 0.2 and mia_cc == "US"
+    yvr_lat, yvr_lon, _, _, yvr_cc = _resolve_stop_coords("Vancouver, BC, Canada", None, None, cfg)
+    assert abs(yvr_lat - 49.25) < 0.2 and abs(yvr_lon - (-123.12)) < 0.2 and yvr_cc == "CA"
+    vwa_lat, _, _, _, vwa_cc = _resolve_stop_coords("Vancouver, WA", None, None, cfg)
+    assert abs(vwa_lat - 45.64) < 0.2 and vwa_cc == "US"
+
+    old_root = job_manager.jobs_root
+    old_jobs = dict(job_manager._jobs)
+    job_manager.jobs_root = tmp_path / "jobs"
+    job_manager.jobs_root.mkdir(parents=True, exist_ok=True)
+    job_manager._jobs.clear()
+    try:
+        client = TestClient(app)
+        scan_resp = client.post(
+            "/api/scan",
+            json={"source": "demo", "year": 2026, "show_photos": True, "units": "km"},
+        )
+        assert scan_resp.status_code == 200
+        job_id = scan_resp.json()["job_id"]
+        stops = scan_resp.json()["trip_data"]["stops"]
+        assert stops[0]["is_home_base"] is True
+        orig_boston_lat = stops[1]["lat"]
+        orig_boston_lon = stops[1]["lon"]
+        orig_leg1_km = stops[1]["distance_from_prev_km"]
+
+        def _edits_from(cur_stops, overrides):
+            out = []
+            for s in cur_stops:
+                item = {
+                    "uid": s["uid"],
+                    "index": s["index"],
+                    "label": s["label"],
+                    "transport_mode": s["transport_mode"],
+                    "skip_photo": s["skip_photo"],
+                    "deleted": False,
+                }
+                if s["index"] in overrides:
+                    item.update(overrides[s["index"]])
+                out.append(item)
+            return out
+
+        # 1. Rename Home Base stop #0 ("New York City, NY") -> "Miami, FL" AND stop #1 -> custom landmark "Boston Harbor, MA"
+        r1 = client.put(
+            f"/api/jobs/{job_id}/itinerary",
+            json={"stops": _edits_from(stops, {0: {"label": "Miami, FL"}, 1: {"label": "Boston Harbor, MA"}})},
+        )
+        assert r1.status_code == 200, r1.text
+        s1 = r1.json()["trip_data"]["stops"]
+        # Stop #0 moved to Miami and lost Home Base tag
+        assert s1[0]["label"] == "Miami, FL"
+        assert abs(s1[0]["lat"] - 25.77) < 0.2 and abs(s1[0]["lon"] - (-80.19)) < 0.2
+        assert s1[0]["is_home_base"] is False
+        # Stop #1 kept Boston coordinates (custom landmark) AND leg #1 distance/mode updated for Miami -> Boston (~2025 km flight)
+        assert s1[1]["label"] == "Boston Harbor, MA"
+        assert abs(s1[1]["lat"] - orig_boston_lat) < 1e-4 and abs(s1[1]["lon"] - orig_boston_lon) < 1e-4
+        assert s1[1]["distance_from_prev_km"] > orig_leg1_km + 1200
+        assert s1[1]["transport_mode"] == "flight"
+
+        # 2. Rename stop #0 back to "New York City, NY" -> moves back to NYC and restores Home Base tag
+        r2 = client.put(
+            f"/api/jobs/{job_id}/itinerary",
+            json={"stops": _edits_from(s1, {0: {"label": "New York City, NY"}})},
+        )
+        assert r2.status_code == 200, r2.text
+        s2 = r2.json()["trip_data"]["stops"]
+        assert abs(s2[0]["lat"] - 40.7128) < 0.1
+        assert s2[0]["is_home_base"] is True
+
+        # 3. Rename Home Base stop #0 to custom non-city label ("My Cabin") -> clears lingering Home Base tag
+        r3 = client.put(
+            f"/api/jobs/{job_id}/itinerary",
+            json={"stops": _edits_from(s2, {0: {"label": "My Cabin"}})},
+        )
+        assert r3.status_code == 200, r3.text
+        s3 = r3.json()["trip_data"]["stops"]
+        assert s3[0]["label"] == "My Cabin"
+        assert s3[0]["is_home_base"] is False
+
+        # 4. Insert a manual stop at "New York City, NY" -> gets Home Base tag automatically
+        edits_ins = _edits_from(s3, {})
+        edits_ins.append(
+            {
+                "uid": None,
+                "index": None,
+                "label": "New York City, NY",
+                "start_date": "2026-12-20",
+                "transport_mode": "auto",
+                "skip_photo": False,
+                "deleted": False,
+            }
+        )
+        r4 = client.put(f"/api/jobs/{job_id}/itinerary", json={"stops": edits_ins})
+        assert r4.status_code == 200, r4.text
+        s4 = r4.json()["trip_data"]["stops"]
+        assert s4[-1]["label"] == "New York City, NY"
+        assert s4[-1]["is_home_base"] is True
+    finally:
+        job_manager._jobs.clear()
+        job_manager._jobs.update(old_jobs)
+        job_manager.jobs_root = old_root

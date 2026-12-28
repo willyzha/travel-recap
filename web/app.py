@@ -32,6 +32,7 @@ from urllib.parse import urlparse
 from core import __version__
 from core.clustering import (
     _finalize_trip_dict,
+    _fold_text,
     _resolve_stop_coords,
     enrich_road_routes,
     run_stage1,
@@ -872,6 +873,33 @@ def _export_stop_hero(job: JobState, stop: Dict[str, Any], asset_id: str) -> str
     return f"assets/photos/{filename}"
 
 
+def _stop_matches_home_base(
+    lat: float,
+    lon: float,
+    label: str,
+    home_bases: List[HomeBase],
+    *,
+    require_name_match: bool = False,
+) -> bool:
+    """Return True if a stop's coordinates (and optionally city name) match a configured home base."""
+    if not home_bases:
+        return False
+    city_norm = _fold_text(label.split(",")[0])
+    for hb in home_bases:
+        if haversine_km(lat, lon, hb.lat, hb.lon) > hb.radius_km:
+            continue
+        if not require_name_match:
+            return True
+        hb_city_norm = _fold_text(hb.name.split(",")[0])
+        if city_norm == hb_city_norm or (
+            city_norm
+            and hb_city_norm
+            and (city_norm == f"{hb_city_norm} city" or f"{city_norm} city" == hb_city_norm)
+        ):
+            return True
+    return False
+
+
 @app.put("/api/jobs/{job_id}/itinerary")
 def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]:
     job = job_manager.get_job(job_id)
@@ -894,6 +922,7 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
     old_by_uid = {str(s.get("uid")): s for s in old_stops if s.get("uid")}
     old_by_idx = {int(s["index"]): s for s in old_stops}
     new_stops: List[Dict[str, Any]] = []
+    moved_flags: List[bool] = []
 
     for edit in req.stops:
         if edit.deleted:
@@ -905,20 +934,72 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
         elif edit.index is not None and edit.index in old_by_idx:
             base = old_by_idx[edit.index]
 
+        curr_moved = False
+        explicit_mode_change = False
+        was_home_base = False
+
         if base is not None:
             st = dict(base)
             st.setdefault("uid", uuid.uuid4().hex[:10])
-            st["label"] = edit.label.strip() or st["label"]
-            st["city"] = st["label"].split(",")[0].strip()
+            was_home_base = bool(base.get("is_home_base"))
+            old_label = str(base.get("label") or "").strip()
+            new_label = edit.label.strip() or old_label
+            label_changed = _fold_text(new_label) != _fold_text(old_label)
+            old_lat = float(base.get("lat") or 0.0)
+            old_lon = float(base.get("lon") or 0.0)
+
+            st["label"] = new_label
+            st["city"] = new_label.split(",")[0].strip()
+
             if edit.lat is not None and edit.lon is not None:
-                st["lat"] = round(float(edit.lat), 5)
-                st["lon"] = round(float(edit.lon), 5)
+                res_lat, res_lon, city, region, cc = _resolve_stop_coords(new_label, edit.lat, edit.lon, cfg)
+                st["lat"] = round(res_lat, 5)
+                st["lon"] = round(res_lon, 5)
+                st["city"] = city
+                st["region"] = region
+                st["country_code"] = cc
+                if abs(st["lat"] - old_lat) > 1e-4 or abs(st["lon"] - old_lon) > 1e-4:
+                    curr_moved = True
+            elif label_changed:
+                try:
+                    res_lat, res_lon, city, region, cc = _resolve_stop_coords(new_label, None, None, cfg)
+                    st["lat"] = round(res_lat, 5)
+                    st["lon"] = round(res_lon, 5)
+                    st["city"] = city
+                    st["region"] = region
+                    st["country_code"] = cc
+                    if abs(st["lat"] - old_lat) > 1e-4 or abs(st["lon"] - old_lon) > 1e-4:
+                        curr_moved = True
+                except ValueError:
+                    # Custom landmark/neighborhood rename (e.g. "Zion National Park, UT" or "Boston Harbor, MA"):
+                    # keep the stop's existing GPS coordinates cleanly.
+                    pass
+
+            if curr_moved:
+                st["corridor_waypoints"] = []
+                st["route_coords"] = None
+                job.stop_candidates.pop(str(st["uid"]), None)
+
+            if label_changed:
+                st["is_home_base"] = _stop_matches_home_base(
+                    st["lat"], st["lon"], st["label"], cfg.home_bases, require_name_match=True
+                )
+            elif curr_moved:
+                st["is_home_base"] = _stop_matches_home_base(
+                    st["lat"], st["lon"], st["label"], cfg.home_bases, require_name_match=False
+                )
+
             if edit.start_date:
                 st["start_date"] = _normalize_iso_date(edit.start_date, st["start_date"])
                 if not edit.end_date and st["start_date"][:10] > st["end_date"][:10]:
                     st["end_date"] = st["start_date"]
             if edit.end_date:
                 st["end_date"] = _normalize_iso_date(edit.end_date, st["end_date"])
+
+            explicit_mode_change = bool(
+                edit.transport_mode
+                and edit.transport_mode.strip().lower() != str(base.get("transport_mode") or "").strip().lower()
+            )
         else:
             # Newly inserted manual stop
             label = edit.label.strip()
@@ -928,6 +1009,8 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
                 lat, lon, city, region, cc = _resolve_stop_coords(label, edit.lat, edit.lon, cfg)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+            curr_moved = True
+            explicit_mode_change = bool(edit.transport_mode and edit.transport_mode.strip().lower() != "auto")
             fallback_date = (
                 new_stops[-1]["start_date"]
                 if new_stops
@@ -938,6 +1021,7 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
             new_uid = uuid.uuid4().hex[:10]
             matched_ids = _match_nearby_photo_ids(job, lat, lon, start_iso, end_iso)
             job.stop_candidates[new_uid] = matched_ids
+            is_home = _stop_matches_home_base(lat, lon, label, cfg.home_bases, require_name_match=True)
             st = {
                 "uid": new_uid,
                 "index": len(new_stops),
@@ -950,7 +1034,7 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
                 "start_date": start_iso,
                 "end_date": end_iso,
                 "photo_count": len(matched_ids),
-                "is_home_base": False,
+                "is_home_base": is_home,
                 "skip_photo": bool(edit.skip_photo),
                 "hero_photo_id": matched_ids[0] if matched_ids else None,
                 "hero_photo_favorite": False,
@@ -964,16 +1048,23 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
             }
 
         st["index"] = len(new_stops)
+        prev_moved = moved_flags[-1] if moved_flags else False
         if st["index"] == 0:
             st["distance_from_prev_km"] = 0.0
             st["transport_mode"] = None
             st["route_coords"] = None
+            st["corridor_waypoints"] = []
         else:
             prev = new_stops[-1]
+            if prev_moved or curr_moved:
+                st["corridor_waypoints"] = []
+                st["route_coords"] = None
             dist = round(haversine_km(prev["lat"], prev["lon"], st["lat"], st["lon"]), 1)
             st["distance_from_prev_km"] = dist
             raw_mode = (edit.transport_mode or st.get("transport_mode") or "auto").strip().lower()
-            if raw_mode in {"road", "roadtrip", "drive"}:
+            if (prev_moved or curr_moved) and not explicit_mode_change and raw_mode in {"road", "roadtrip", "drive", "flight"}:
+                st["transport_mode"] = "flight" if dist > cfg.flight_threshold_km else "drive"
+            elif raw_mode in {"road", "roadtrip", "drive"}:
                 st["transport_mode"] = "drive"
             elif raw_mode in {"train", "rail", "hsr"}:
                 st["transport_mode"] = "train"
@@ -984,7 +1075,16 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
             else:
                 st["transport_mode"] = "flight" if dist > cfg.flight_threshold_km else "drive"
 
-        st["skip_photo"] = bool(edit.skip_photo) or (not cfg.show_photos)
+        skip_photo = bool(edit.skip_photo) or (not cfg.show_photos)
+        if (
+            was_home_base
+            and not st.get("is_home_base")
+            and cfg.show_photos
+            and st.get("hero_photo_reason") == "home base (skipped)"
+        ):
+            skip_photo = False
+            st["hero_photo_reason"] = "matched"
+        st["skip_photo"] = skip_photo
         if st["skip_photo"]:
             st["hero_photo_path"] = ""
         elif not st.get("hero_photo_path"):
@@ -1003,6 +1103,7 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
                 except Exception:
                     pass
         new_stops.append(st)
+        moved_flags.append(curr_moved)
 
     updated = _finalize_trip_dict(
         title=cfg.title_text,

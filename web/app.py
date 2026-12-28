@@ -189,8 +189,8 @@ class RenderRequest(BaseModel):
     show_photos: bool = True
     resolution: str = Field("1080x1920", pattern=r"^\d+x\d+$")
     fps: int = Field(30, ge=10, le=60)
-    duration_sec: float = Field(45.0, ge=10.0, le=180.0)
-    outro_sec: Optional[float] = Field(None, ge=4.0, le=30.0)
+    duration_sec: float = Field(50.0, ge=10.0, le=180.0)
+    outro_sec: Optional[float] = Field(None, ge=4.0, le=45.0)
     draft: bool = False
     output_dir: Optional[str] = None
     use_nvenc: Optional[bool] = None
@@ -1360,7 +1360,7 @@ def start_render(job_id: str, req: RenderRequest) -> Dict[str, Any]:
     if req.outro_sec is not None:
         cfg.outro_sec = min(req.outro_sec, max(4.0, round(req.duration_sec - cfg.intro_sec - 4.0, 1)))
     else:
-        cfg.outro_sec = min(14.0, max(6.0, round(req.duration_sec * 0.31, 1)))
+        cfg.outro_sec = min(18.0, max(6.0, round(req.duration_sec * 0.36, 1)))
     if is_draft:
         # Fast Draft MP4: preserves exact final duration & pacing; reduces resolution (360p) & fps (12) for speed
         cfg.output_width, cfg.output_height = (360, 640) if req_h > req_w else (640, 360)

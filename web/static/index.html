@@ -420,7 +420,7 @@
         </div>
         <div>
           <label>Duration (seconds)</label>
-          <input id="duration" type="number" value="45" min="15" max="180" />
+          <input id="duration" type="number" value="50" min="15" max="180" />
         </div>
         <div class="city-suggestions">
           <label>Home Base (blank = auto-detect)</label>
@@ -533,10 +533,10 @@
             <div>
               <div class="label-row">
                 <label>Final Globe Spin (seconds)</label>
-                <button class="field-reset" type="button" data-reset-for="outro-sec" title="Reset to 14s">↺ Reset</button>
+                <button class="field-reset" type="button" data-reset-for="outro-sec" title="Reset to 18s">↺ Reset</button>
               </div>
-              <input id="outro-sec" type="number" value="14" min="4" max="30" step="1" />
-              <div class="hint">Length of the summary &amp; 360° globe spin (higher = calmer).</div>
+              <input id="outro-sec" type="number" value="18" min="4" max="45" step="1" />
+              <div class="hint">Length of the summary &amp; calm globe spin (higher = slower).</div>
             </div>
           </div>
 
@@ -1325,7 +1325,7 @@ function getAdvDefault(id) {
     case "person-name": return "";
     case "fps": return "30";
     case "basemap": return "sentinel";
-    case "outro-sec": return "14";
+    case "outro-sec": return "18";
     case "start-from-home": return true;
     case "skip-home-photos": return true;
     case "include-partners": return false;
@@ -2246,8 +2246,8 @@ async function openLivePreview() {
   const resStr = document.getElementById("resolution").value || "1080x1920";
   const [rw, rh] = resStr.split("x").map((n) => parseInt(n, 10));
   const isPortrait = rh > rw;
-  const dur = Math.max(12, Math.min(180, parseFloat(document.getElementById("duration").value) || 45));
-  const rawOutro = parseFloat(document.getElementById("outro-sec").value) || 14;
+  const dur = Math.max(12, Math.min(180, parseFloat(document.getElementById("duration").value) || 50));
+  const rawOutro = parseFloat(document.getElementById("outro-sec").value) || 18;
   const outro = Math.min(30, Math.max(4, Math.min(rawOutro, Math.max(4, dur - 6.5))));
   const theme = document.getElementById("theme").value;
   const units = document.getElementById("units").value;
@@ -2353,7 +2353,7 @@ async function startVideoRender({ draft = false } = {}) {
       resolution: document.getElementById("resolution").value,
       fps: parseInt(document.getElementById("fps").value, 10) || 30,
       duration_sec: parseFloat(document.getElementById("duration").value),
-      outro_sec: parseFloat(document.getElementById("outro-sec").value) || 14,
+      outro_sec: parseFloat(document.getElementById("outro-sec").value) || 18,
       draft: Boolean(draft),
       output_dir: state.desktopMode ? (document.getElementById("output-dir").value.trim() || null) : null,
       use_nvenc: state.nvencAvailable ? document.getElementById("use-nvenc").checked : false,

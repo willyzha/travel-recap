@@ -155,7 +155,7 @@ class JobManager:
             fps=int(raw.get("fps") or 30),
             duration_sec=float(raw.get("duration_sec") or 45.0),
             intro_sec=float(raw.get("intro_sec") or 2.5),
-            outro_sec=float(raw.get("outro_sec") or 14.0),
+            outro_sec=float(raw.get("outro_sec") or 18.0),
             use_nvenc=bool(raw.get("use_nvenc", False)),
             use_gpu_webgl=raw.get("use_gpu_webgl"),
             home_bases=hbs,

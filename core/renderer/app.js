@@ -12,7 +12,7 @@
   const CAPTURE_MODE = params.get("capture") === "1";
   const DURATION_SEC = parseFloat(params.get("duration") || "45");
   const INTRO_SEC = parseFloat(params.get("intro") || "2.5");
-  const OUTRO_SEC = parseFloat(params.get("outro") || "14.0");
+  const OUTRO_SEC = parseFloat(params.get("outro") || "18.0");
   const DATA_URL = params.get("data") || "/data/trip_data.json";
   const THEME = (params.get("theme") || "editorial").toLowerCase() === "apple" ? "apple" : "editorial";
   const URL_UNITS = (params.get("units") || "").toLowerCase();
@@ -1602,39 +1602,35 @@
         let orbitBearing = lerp(computeSteadyBearing(timeline.journeyEnd), 0, pullU);
 
         if (outroPlan.mode === "single-region") {
-          // Single-continent / regional travel: frame all visited stops on screen and gently glide across them
-          const sweepU = clamp((u - 0.12) / 0.88, 0, 1);
-          const sway = Math.sin(sweepU * Math.PI * 2.0) * outroPlan.swayHalfDeg * easeInOutSine(clamp(sweepU / 0.15, 0, 1));
+          // Single-continent / regional travel: frame all visited stops on screen and drift gently across them
+          const sweepU = clamp((u - 0.10) / 0.90, 0, 1);
+          const sway =
+            Math.sin(sweepU * Math.PI * 1.15) *
+            (outroPlan.swayHalfDeg * 0.72) *
+            easeInOutSine(clamp(sweepU / 0.22, 0, 1));
           const targetLon = outroPlan.midLon + sway;
-          const targetLat = outroPlan.midLat + Math.sin(sweepU * Math.PI * 2.0) * 2.2;
+          const targetLat = outroPlan.midLat + Math.sin(sweepU * Math.PI * 1.15) * 1.5;
           const lastLonUnwrapped = unwrapNear(lastStop.lon, outroPlan.midLon);
           orbitLon = wrapLon(lerp(lastLonUnwrapped, targetLon, pullU));
           orbitLat = lerp(lastStop.lat, targetLat, pullU);
           orbitPitch = lerp(32, 18, pullU);
-          orbitBearing = lerp(computeSteadyBearing(timeline.journeyEnd), Math.sin(sweepU * Math.PI * 2.0) * 4.5, pullU);
+          orbitBearing = lerp(computeSteadyBearing(timeline.journeyEnd), Math.sin(sweepU * Math.PI * 1.15) * 3.0, pullU);
         } else if (outroPlan.mode === "pan-span") {
-          // Wide regional / bi-continental travel: smoothly pan across ONLY the visited longitude arc (never empty backside)
-          const panPhase = clamp((u - 0.12) / 0.88, 0, 1);
-          let targetLon;
-          let targetLat;
-          if (panPhase <= 0.68) {
-            const pU = easeInOutSine(panPhase / 0.68);
-            targetLon = lerp(outroPlan.panStartLon, outroPlan.panEndLon, pU);
-            targetLat = lerp(outroPlan.panStartLat, outroPlan.panEndLat, pU);
-          } else {
-            const rU = easeInOutSine((panPhase - 0.68) / 0.32);
-            targetLon = lerp(outroPlan.panEndLon, outroPlan.midLon, rU);
-            targetLat = lerp(outroPlan.panEndLat, outroPlan.midLat, rU);
-          }
+          // Wide regional / bi-continental travel: one slow, uninterrupted pan across ONLY the visited longitude arc
+          const panPhase = clamp((u - 0.10) / 0.90, 0, 1);
+          const pU = lerp(panPhase, easeInOutSine(panPhase), 0.45);
+          const targetLon = lerp(outroPlan.panStartLon, outroPlan.panEndLon, pU);
+          const targetLat = lerp(outroPlan.panStartLat, outroPlan.panEndLat, pU);
           const lastLonUnwrapped = unwrapNear(lastStop.lon, outroPlan.panStartLon);
           orbitLon = wrapLon(lerp(lastLonUnwrapped, targetLon, pullU));
           orbitLat = lerp(lastStop.lat, targetLat, pullU);
           orbitPitch = lerp(32, 13, pullU);
         } else {
-          // Around-the-world travel (>195° span): pull back to home base and perform one calm 360° globe rotation
+          // Around-the-world travel (>195° span): pull back to home base and perform one slow, steady 360° globe rotation
           const homeLat = clamp(startCenter[1], -32, 34);
           const camLL = slerpLonLat([lastStop.lon, lastStop.lat], [startCenter[0], homeLat], pullU);
-          const spinU = easeInOutSine(clamp((u - 0.12) / 0.88, 0, 1));
+          const rawSpinU = clamp((u - 0.10) / 0.90, 0, 1);
+          const spinU = lerp(rawSpinU, easeInOutSine(rawSpinU), 0.45);
           orbitLon = wrapLon(camLL[0] - 360.0 * spinU);
           orbitLat = camLL[1];
         }

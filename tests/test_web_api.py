@@ -420,6 +420,71 @@ def test_save_and_resume_app_state_across_restart(tmp_path: Path) -> None:
         job_manager.jobs_root = old_root
 
 
+def test_cruise_mode_sea_routing_and_update_auto_resume(tmp_path: Path) -> None:
+    import web.app as webapp
+    from core.sea_route import compute_sea_route
+
+    # 1. Verify offline maritime routing curves around Florida/Cuba (strictly over water)
+    coords, sea_km = compute_sea_route((-80.19, 25.76), (-86.95, 20.51))  # Miami -> Cozumel
+    assert coords is not None and len(coords) >= 10
+    assert sea_km is not None and sea_km > 850.0  # Straight line is ~900 km; sea route goes around Key West (~1015 km)
+
+    # 2. Verify switching a leg to "cruise" via Step 2 API attaches water route + updates total_cruises
+    old_root = job_manager.jobs_root
+    old_jobs = dict(job_manager._jobs)
+    job_manager.jobs_root = tmp_path / "jobs"
+    job_manager.jobs_root.mkdir(parents=True, exist_ok=True)
+    job_manager._jobs.clear()
+    try:
+        client = TestClient(app)
+        scan_resp = client.post(
+            "/api/scan",
+            json={"source": "demo", "year": 2026, "show_photos": True, "units": "km"},
+        )
+        assert scan_resp.status_code == 200
+        job_id = scan_resp.json()["job_id"]
+        stops = scan_resp.json()["trip_data"]["stops"]
+
+        edits = [
+            {
+                "uid": s["uid"],
+                "index": s["index"],
+                "label": s["label"],
+                "transport_mode": "cruise" if s["index"] == 3 else s["transport_mode"],  # NYC -> London transatlantic cruise
+                "skip_photo": s["skip_photo"],
+                "deleted": False,
+            }
+            for s in stops
+        ]
+        upd = client.put(f"/api/jobs/{job_id}/itinerary", json={"stops": edits})
+        assert upd.status_code == 200, upd.text
+        td = upd.json()["trip_data"]
+        assert td["summary"]["total_cruises"] == 1
+        assert td["stops"][3]["transport_mode"] == "cruise"
+        assert isinstance(td["stops"][3]["route_coords"], list)
+        assert len(td["stops"][3]["route_coords"]) >= 10
+
+        # 3. Verify auto_resume_after_update survives full restart and clears cleanly once resumed
+        st_u = webapp._read_ui_state()
+        st_u["auto_resume_after_update"] = True
+        webapp._write_ui_state(st_u)
+
+        job_manager._jobs.clear()
+        job_manager._load_persisted_jobs()
+        after_upd = client.get("/api/state").json()
+        assert after_upd["auto_resume_after_update"] is True
+        assert after_upd["resumable_job"]["job_id"] == job_id
+
+        resumed = client.get(f"/api/jobs/{job_id}/resume").json()
+        assert resumed["trip_data"]["summary"]["total_cruises"] == 1
+        # Flag clears after auto-resuming so subsequent normal launches show the banner instead
+        assert client.get("/api/state").json()["auto_resume_after_update"] is False
+    finally:
+        job_manager._jobs.clear()
+        job_manager._jobs.update(old_jobs)
+        job_manager.jobs_root = old_root
+
+
 def test_live_preview_endpoints(tmp_path: Path) -> None:
     old_root = job_manager.jobs_root
     job_manager.jobs_root = tmp_path / "jobs"

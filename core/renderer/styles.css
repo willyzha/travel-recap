@@ -14,6 +14,7 @@
   --accent-flight: #5cc8f5;
   --accent-drive: #e8844c;
   --accent-train: #49b88e;
+  --accent-cruise: #2dd4bf;
 }
 
 * {
@@ -214,6 +215,10 @@ body.theme-editorial .location-dot.mode-drive {
 
 body.theme-editorial .location-dot.mode-train {
   background: var(--accent-train);
+}
+
+body.theme-editorial .location-dot.mode-cruise {
+  background: var(--accent-cruise);
 }
 
 body.theme-editorial .location-title {
@@ -901,7 +906,8 @@ body.theme-apple .stat-furthest-dist {
     padding: 0;
   }
 
-  .stats-grid[data-stat-cols="4"] {
+  .stats-grid[data-stat-cols="4"],
+  .stats-grid[data-stat-cols="5"] {
     grid-template-columns: repeat(2, 1fr);
     row-gap: 18px;
   }

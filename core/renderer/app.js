@@ -209,6 +209,7 @@
 
   function formatModeLabel(mode, distKm) {
     if (mode === "train") return (distKm || 0) >= 400 ? "HIGH-SPEED RAIL" : "TRAIN";
+    if (mode === "cruise") return "CRUISE";
     if (mode === "drive") return "ROADTRIP";
     return "FLIGHT";
   }
@@ -298,6 +299,8 @@
             : 1.55 + Math.log10(Math.max(150, dist)) * 0.44;
         } else if (stop.transport_mode === "train") {
           travelWeight = 1.6 + Math.log10(Math.max(150, dist)) * 0.38;
+        } else if (stop.transport_mode === "cruise") {
+          travelWeight = 1.75 + Math.log10(Math.max(150, dist)) * 0.42;
         } else {
           travelWeight = 1.65 + Math.log10(Math.max(100, dist)) * 0.35;
         }
@@ -474,6 +477,52 @@
     ctx.moveTo(-9.2, 0);
     ctx.lineTo(0.8, 0);
     ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawShipIcon(ctx, x, y, angleRad, scale) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angleRad);
+    ctx.scale(scale, scale);
+
+    ctx.shadowColor = "rgba(0, 0, 0, 0.62)";
+    ctx.shadowBlur = 9;
+    ctx.shadowOffsetY = 2.5;
+
+    // Sleek top-down cruise ship hull (pointed bow on +x, rounded transom stern on -x)
+    ctx.fillStyle = IS_EDITORIAL ? "#fbf7ef" : "#ffffff";
+    ctx.beginPath();
+    ctx.moveTo(15.5, 0);
+    ctx.quadraticCurveTo(9.5, -5.6, 1.5, -6.0);
+    ctx.lineTo(-11.8, -5.4);
+    ctx.quadraticCurveTo(-14.2, -3.5, -14.2, 0);
+    ctx.quadraticCurveTo(-14.2, 3.5, -11.8, 5.4);
+    ctx.lineTo(1.5, 6.0);
+    ctx.quadraticCurveTo(9.5, 5.6, 15.5, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = "rgba(8, 16, 26, 0.88)";
+    ctx.stroke();
+
+    // Stepped upper lido deck + ocean-teal pool/bridge accent
+    ctx.fillStyle = IS_EDITORIAL ? "#14b8a6" : "#2dd4bf";
+    ctx.beginPath();
+    ctx.roundRect(-8.8, -3.1, 13.4, 6.2, 2.4);
+    ctx.fill();
+
+    // Forward bridge windscreen
+    ctx.fillStyle = "#0f172a";
+    ctx.beginPath();
+    ctx.moveTo(5.6, -2.5);
+    ctx.quadraticCurveTo(8.8, -1.6, 9.6, 0);
+    ctx.quadraticCurveTo(8.8, 1.6, 5.6, 2.5);
+    ctx.closePath();
+    ctx.fill();
     ctx.restore();
   }
 
@@ -783,10 +832,13 @@
     const elStatDrives = document.getElementById("stat-drives");
     const elStatBoxTrains = document.getElementById("stat-box-trains");
     const elStatTrains = document.getElementById("stat-trains");
+    const elStatBoxCruises = document.getElementById("stat-box-cruises");
+    const elStatCruises = document.getElementById("stat-cruises");
     const elStatCities = document.getElementById("stat-cities");
     const elLabelFlights = document.getElementById("label-flights");
     const elLabelDrives = document.getElementById("label-drives");
     const elLabelTrains = document.getElementById("label-trains");
+    const elLabelCruises = document.getElementById("label-cruises");
     const elLabelCities = document.getElementById("label-cities");
     const elStatFurthestCity = document.getElementById("stat-furthest-city");
     const elStatFurthestDist = document.getElementById("stat-furthest-dist");
@@ -795,19 +847,23 @@
     const finalFlights = summary.total_flights || 0;
     const finalDrives = summary.total_drives || 0;
     const finalTrains = summary.total_trains || 0;
+    const finalCruises = summary.total_cruises || 0;
     const finalCities = summary.unique_cities || 0;
     if (elLabelFlights) elLabelFlights.textContent = finalFlights === 1 ? "Flight" : "Flights";
     if (elLabelDrives) elLabelDrives.textContent = finalDrives === 1 ? "Roadtrip" : "Roadtrips";
     if (elLabelTrains) elLabelTrains.textContent = finalTrains === 1 ? "Train" : "Trains";
+    if (elLabelCruises) elLabelCruises.textContent = finalCruises === 1 ? "Cruise" : "Cruises";
     if (elLabelCities) elLabelCities.textContent = finalCities === 1 ? "Unique City" : "Unique Cities";
 
     if (elStatBoxFlights) elStatBoxFlights.classList.toggle("is-empty", finalFlights <= 0);
     if (elStatBoxDrives) elStatBoxDrives.classList.toggle("is-empty", finalDrives <= 0);
     if (elStatBoxTrains) elStatBoxTrains.classList.toggle("is-empty", finalTrains <= 0);
+    if (elStatBoxCruises) elStatBoxCruises.classList.toggle("is-empty", finalCruises <= 0);
     const visibleStatCols =
       (finalFlights > 0 ? 1 : 0) +
       (finalDrives > 0 ? 1 : 0) +
       (finalTrains > 0 ? 1 : 0) +
+      (finalCruises > 0 ? 1 : 0) +
       1;
     elStatsGrid.style.setProperty("--stat-cols", String(visibleStatCols));
     elStatsGrid.dataset.statCols = String(visibleStatCols);
@@ -1029,6 +1085,8 @@
       elLocationEyebrowText.textContent = `${formatMonthYear(stop.start_date).toUpperCase()} · ${modeText}`;
       if (stop.transport_mode === "train") {
         elLocationDot.className = "location-dot mode-train";
+      } else if (stop.transport_mode === "cruise") {
+        elLocationDot.className = "location-dot mode-cruise";
       } else if (stop.transport_mode === "drive") {
         elLocationDot.className = "location-dot mode-drive";
       } else {
@@ -1125,6 +1183,36 @@
             : (leg.isActive ? "#ffffff" : "rgba(255, 255, 255, 0.76)");
           arcCtx.lineWidth = leg.isActive ? 2.4 : 1.9;
           strokeVisibleSegments(groundPts, maxJumpPx);
+          arcCtx.setLineDash([]);
+          arcCtx.restore();
+        } else if (leg.mode === "cruise") {
+          const seaSlice = leg.isRoadPolyline && leg.pathCum
+            ? slicePolyline(leg.gcPoints, leg.pathCum, leg.progress)
+            : leg.gcPoints.slice(0, Math.max(2, Math.floor(leg.progress * (leg.gcPoints.length - 1)) + 1));
+
+          const seaPts = projectPathWithHorizonClip(seaSlice, null, centerVec, scx, scy);
+
+          arcCtx.save();
+          arcCtx.lineCap = "round";
+          arcCtx.lineJoin = "round";
+
+          // Deep navy-ink nautical casing so sea routes pop vividly over dark ocean tiles
+          arcCtx.strokeStyle = leg.isActive ? "rgba(4, 14, 24, 0.86)" : "rgba(4, 14, 24, 0.68)";
+          arcCtx.lineWidth = leg.isActive ? 9.0 : 6.4;
+          strokeVisibleSegments(seaPts, maxJumpPx);
+
+          // Luminous ocean-teal / aquamarine cruise corridor
+          arcCtx.strokeStyle = IS_EDITORIAL
+            ? (leg.isActive ? "#2dd4bf" : "rgba(45, 212, 191, 0.90)")
+            : (leg.isActive ? "#38e8d4" : "rgba(56, 232, 212, 0.88)");
+          arcCtx.lineWidth = leg.isActive ? 4.5 : 3.2;
+          strokeVisibleSegments(seaPts, maxJumpPx);
+
+          // Crisp nautical dashed ship-wake highlight along center of sea lane
+          arcCtx.setLineDash([4, 7]);
+          arcCtx.strokeStyle = leg.isActive ? "rgba(240, 253, 250, 0.92)" : "rgba(240, 253, 250, 0.56)";
+          arcCtx.lineWidth = leg.isActive ? 1.8 : 1.3;
+          strokeVisibleSegments(seaPts, maxJumpPx);
           arcCtx.setLineDash([]);
           arcCtx.restore();
         } else {
@@ -1326,6 +1414,8 @@
             drawPlaneIcon(arcCtx, currPt.x, currPt.y, angle, scale);
           } else if (leg.mode === "train") {
             drawTrainIcon(arcCtx, currPt.x, currPt.y, angle, scale);
+          } else if (leg.mode === "cruise") {
+            drawShipIcon(arcCtx, currPt.x, currPt.y, angle, scale);
           } else {
             drawCarIcon(arcCtx, currPt.x, currPt.y, angle, scale);
           }
@@ -1407,6 +1497,9 @@
         }
         if (finalTrains > 0) {
           elStatTrains.textContent = Math.round(finalTrains * countU).toLocaleString("en-US");
+        }
+        if (finalCruises > 0) {
+          elStatCruises.textContent = Math.round(finalCruises * countU).toLocaleString("en-US");
         }
         elStatCities.textContent = Math.round(finalCities * countU).toLocaleString("en-US");
 
@@ -1638,7 +1731,9 @@
             ? lerp(34, 41, Math.sin(Math.PI * u))
             : activeSeg.mode === "train"
               ? lerp(34, 39, Math.sin(Math.PI * u))
-              : lerp(33, 25, Math.sin(Math.PI * u));
+              : activeSeg.mode === "cruise"
+                ? lerp(33, 37, Math.sin(Math.PI * u))
+                : lerp(33, 25, Math.sin(Math.PI * u));
           // Smoothly ease map padding out of a departing photo stop and into an arriving photo stop
           const fromHasPhoto = stopHasVisiblePhoto(activeSeg.fromStop);
           const toHasPhoto = stopHasVisiblePhoto(activeSeg.toStop);

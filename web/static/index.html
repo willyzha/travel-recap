@@ -656,6 +656,7 @@
               <option value="flight">Flight</option>
               <option value="drive">Roadtrip</option>
               <option value="train">Train</option>
+              <option value="cruise">Cruise</option>
             </select>
           </div>
         </div>
@@ -976,6 +977,10 @@ async function restoreSavedState() {
     applySavedForm(data.form || {});
     if (data.resumable_job && data.resumable_job.job_id) {
       resumableJobInfo = data.resumable_job;
+      if (data.auto_resume_after_update) {
+        await resumeSavedSession({ autoAfterUpdate: true });
+        return;
+      }
       const rj = resumableJobInfo;
       const stateDesc = rj.has_video ? "rendered video ready" : `${rj.stop_count} stops ready to edit & render`;
       document.getElementById("resume-banner-msg").innerHTML =
@@ -987,7 +992,7 @@ async function restoreSavedState() {
   } catch (_) {}
 }
 
-document.getElementById("btn-resume-session").onclick = async () => {
+async function resumeSavedSession({ autoAfterUpdate = false } = {}) {
   if (!resumableJobInfo || !resumableJobInfo.job_id) return;
   const btn = document.getElementById("btn-resume-session");
   btn.disabled = true;
@@ -1019,7 +1024,9 @@ document.getElementById("btn-resume-session").onclick = async () => {
     document.getElementById("resume-banner").classList.add("hidden");
     const editEl = document.getElementById("edit-status");
     editEl.className = "status-line ok";
-    editEl.textContent = "Session restored — pick up right where you left off.";
+    editEl.textContent = autoAfterUpdate
+      ? "Update complete — your previous stops, edits & settings were automatically restored!"
+      : "Session restored — pick up right where you left off.";
 
     // If a video was already rendered before closing, restore Step 3 player & download too
     const j = data.job || {};
@@ -1052,7 +1059,9 @@ document.getElementById("btn-resume-session").onclick = async () => {
     btn.disabled = false;
     btn.textContent = "Resume Session";
   }
-};
+}
+
+document.getElementById("btn-resume-session").onclick = () => resumeSavedSession({ autoAfterUpdate: false });
 
 document.getElementById("btn-start-fresh").onclick = async () => {
   document.getElementById("resume-banner").classList.add("hidden");
@@ -1133,9 +1142,25 @@ document.getElementById("btn-install-update").onclick = async () => {
   const btn = document.getElementById("btn-install-update");
   const subEl = document.getElementById("update-banner-sub");
   btn.disabled = true;
-  btn.textContent = "Downloading…";
-  subEl.textContent = `Downloading ${latestUpdateInfo.asset_name || "update"} from GitHub Releases…`;
+  btn.textContent = "Saving progress…";
+  subEl.textContent = "Saving your current settings & stop edits before updating…";
   try {
+    // Flush Step 1 form settings & any unsaved Step 2 inline edits to disk BEFORE launching installer
+    clearTimeout(saveStateTimer);
+    await fetch("/api/state", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        form: collectPersistableForm(),
+        last_job_id: state.jobId || null,
+      }),
+    }).catch(() => {});
+    if (state.jobId && state.tripData && document.querySelectorAll("#stops-body tr").length > 0) {
+      await syncItinerary(collectStopEdits(), "Saving progress before updating…").catch(() => {});
+    }
+
+    btn.textContent = "Downloading…";
+    subEl.textContent = `Downloading ${latestUpdateInfo.asset_name || "update"} from GitHub Releases…`;
     const res = await fetch("/api/update/install", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1648,6 +1673,7 @@ function renderStopsTable(tripData) {
   if (sum.total_flights) parts.push(pluralize(sum.total_flights, "flight", "flights"));
   if (sum.total_drives) parts.push(pluralize(sum.total_drives, "roadtrip", "roadtrips"));
   if (sum.total_trains) parts.push(pluralize(sum.total_trains, "train", "trains"));
+  if (sum.total_cruises) parts.push(pluralize(sum.total_cruises, "cruise", "cruises"));
   parts.push(pluralize(sum.unique_cities || 0, "city", "cities"));
   document.getElementById("summary-line").textContent = parts.join(" · ");
 
@@ -1672,6 +1698,7 @@ function renderStopsTable(tripData) {
            <option value="flight" ${s.transport_mode === "flight" ? "selected" : ""}>Flight</option>
            <option value="drive" ${s.transport_mode === "drive" ? "selected" : ""}>Roadtrip</option>
            <option value="train" ${s.transport_mode === "train" ? "selected" : ""}>Train</option>
+           <option value="cruise" ${s.transport_mode === "cruise" ? "selected" : ""}>Cruise</option>
          </select>
          <div class="dist-sub">${legDist} ${units}</div>`;
 
@@ -1727,6 +1754,12 @@ function renderStopsTable(tripData) {
     tr.querySelectorAll(".btn-pick-photo").forEach((b) => {
       b.onclick = () => openPhotoModal(i);
     });
+    const modeSel = tr.querySelector(".edit-mode");
+    if (modeSel) {
+      modeSel.onchange = () => syncItinerary(collectStopEdits(), "Updating route & saving…");
+    }
+    tr.querySelector(".edit-label").onchange = () => syncItinerary(collectStopEdits(), "Saving stop rename…");
+    tr.querySelector(".edit-date").onchange = () => syncItinerary(collectStopEdits(), "Saving date edit…");
     tbody.appendChild(tr);
   });
 }

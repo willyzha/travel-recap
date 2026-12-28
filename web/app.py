@@ -386,21 +386,28 @@ def install_update_desktop(req: UpdateInstallRequest) -> Dict[str, Any]:
     try:
         if system == "Windows":
             if dest.suffix.lower() == ".exe":
+                # Mark session for seamless auto-resume once the updated app launches
+                st_upd = _read_ui_state()
+                st_upd["auto_resume_after_update"] = True
+                _write_ui_state(st_upd)
                 subprocess.Popen([str(dest)])
                 launched = True
                 closing_for_update = True
                 # Shut down this TravelRecap.exe instance promptly so Inno Setup can overwrite DLLs without lock errors
                 DESKTOP_LIFECYCLE["update_shutdown"] = True
                 DESKTOP_LIFECYCLE["shutdown_requested_at"] = time.time()
-                action_msg = f"Launched installer {dest.name} — Travel Recap is closing automatically so the update installs cleanly."
+                action_msg = f"Launched installer {dest.name} — your progress is saved and will auto-resume after updating."
             else:
                 subprocess.Popen(["explorer", f"/select,{dest}"])
                 action_msg = f"Downloaded {dest.name} and opened in Explorer."
         elif system == "Darwin":
             if dest.suffix.lower() == ".dmg":
+                st_upd = _read_ui_state()
+                st_upd["auto_resume_after_update"] = True
+                _write_ui_state(st_upd)
                 subprocess.Popen(["open", str(dest)])
                 launched = True
-                action_msg = f"Opened {dest.name} — drag TravelRecap to Applications to finish updating."
+                action_msg = f"Opened {dest.name} — drag TravelRecap to Applications; your progress will auto-resume when reopened."
             else:
                 subprocess.Popen(["open", "-R", str(dest)])
                 action_msg = f"Downloaded {dest.name} and revealed in Finder."
@@ -435,19 +442,26 @@ def _ui_state_path() -> Path:
 
 def _read_ui_state() -> Dict[str, Any]:
     p = _ui_state_path()
+    default_state = {
+        "form": {},
+        "last_job_id": None,
+        "dismissed_job_id": None,
+        "auto_resume_after_update": False,
+    }
     if not p.exists():
-        return {"form": {}, "last_job_id": None, "dismissed_job_id": None}
+        return default_state
     try:
         raw = json.loads(p.read_text(encoding="utf-8"))
         if not isinstance(raw, dict):
-            return {"form": {}, "last_job_id": None, "dismissed_job_id": None}
+            return default_state
         return {
             "form": dict(raw.get("form") or {}),
             "last_job_id": raw.get("last_job_id"),
             "dismissed_job_id": raw.get("dismissed_job_id"),
+            "auto_resume_after_update": bool(raw.get("auto_resume_after_update", False)),
         }
     except Exception:
-        return {"form": {}, "last_job_id": None, "dismissed_job_id": None}
+        return default_state
 
 
 def _write_ui_state(data: Dict[str, Any]) -> None:
@@ -463,6 +477,7 @@ def _write_ui_state(data: Dict[str, Any]) -> None:
             "form": clean_form,
             "last_job_id": data.get("last_job_id"),
             "dismissed_job_id": data.get("dismissed_job_id"),
+            "auto_resume_after_update": bool(data.get("auto_resume_after_update", False)),
             "saved_at": time.time(),
         }
         tmp = p.parent / ".ui_state.json.tmp"
@@ -535,7 +550,11 @@ def get_saved_state() -> Dict[str, Any]:
             "exported_path": str(job.exported_path) if job.exported_path else None,
             "updated_at": job.updated_at,
         }
-    return {"form": st.get("form") or {}, "resumable_job": resumable}
+    return {
+        "form": st.get("form") or {},
+        "resumable_job": resumable,
+        "auto_resume_after_update": bool(st.get("auto_resume_after_update", False) and resumable is not None),
+    }
 
 
 @app.put("/api/state")
@@ -554,6 +573,7 @@ def clear_resumable_state() -> Dict[str, Any]:
     job = job_manager.get_latest_resumable_job(preferred_job_id=st.get("last_job_id"))
     st["dismissed_job_id"] = job.job_id if job else st.get("last_job_id")
     st["last_job_id"] = None
+    st["auto_resume_after_update"] = False
     _write_ui_state(st)
     return {"ok": True}
 
@@ -564,7 +584,12 @@ def resume_job(job_id: str) -> Dict[str, Any]:
     if not job or not job.trip_data or not job.config:
         raise HTTPException(status_code=404, detail="Saved session not found.")
     _ensure_job_provider(job)
-    _record_last_job(job.job_id)
+    st = _read_ui_state()
+    st["last_job_id"] = job.job_id
+    st["auto_resume_after_update"] = False
+    if st.get("dismissed_job_id") == job.job_id:
+        st["dismissed_job_id"] = None
+    _write_ui_state(st)
     return {
         "job_id": job.job_id,
         "job": job.to_public_dict(),
@@ -952,6 +977,8 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
                 st["transport_mode"] = "drive"
             elif raw_mode in {"train", "rail", "hsr"}:
                 st["transport_mode"] = "train"
+            elif raw_mode in {"cruise", "ship", "boat", "ferry", "sea"}:
+                st["transport_mode"] = "cruise"
             elif raw_mode == "flight":
                 st["transport_mode"] = "flight"
             else:

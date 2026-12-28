@@ -34,6 +34,7 @@ from core.providers.base import PhotoProvider
 from core.providers.demo import DemoProvider
 from core.providers.immich import ImmichClient, ImmichProvider
 from core.providers.local_folder import LocalFolderProvider
+from core.sea_route import compute_sea_route
 
 US_STATE_ABBR: Dict[str, str] = {
     "Alabama": "AL", "Alaska": "AK", "Arizona": "AZ", "Arkansas": "AR", "California": "CA",
@@ -642,9 +643,7 @@ def _fetch_osrm_driving_route(
 
 
 def enrich_road_routes(trip_data: Dict[str, Any], config: Config) -> None:
-    """Attach real highway/rail corridor polylines (`route_coords`) to drive and train legs."""
-    if not config.fetch_road_routes:
-        return
+    """Attach real highway/rail/maritime corridor polylines (`route_coords`) to drive, train, and cruise legs."""
     stops = trip_data.get("stops", [])
     if len(stops) < 2:
         return
@@ -660,10 +659,27 @@ def enrich_road_routes(trip_data: Dict[str, Any], config: Config) -> None:
     cache_dirty = False
     drive_count = 0
     train_count = 0
+    cruise_count = 0
     for i in range(1, len(stops)):
         stop = stops[i]
         mode = stop.get("transport_mode")
-        if mode not in {"drive", "train"}:
+        if mode == "cruise":
+            prev = stops[i - 1]
+            before_len = len(route_cache)
+            sea_coords, sea_km = compute_sea_route(
+                (prev["lon"], prev["lat"]),
+                (stop["lon"], stop["lat"]),
+                cache=route_cache,
+            )
+            if len(route_cache) != before_len:
+                cache_dirty = True
+            stop["route_coords"] = sea_coords
+            if sea_km and sea_km > 0:
+                stop["distance_from_prev_km"] = sea_km
+            if sea_coords:
+                cruise_count += 1
+            continue
+        if mode not in {"drive", "train"} or not config.fetch_road_routes:
             stop["route_coords"] = None
             continue
         prev = stops[i - 1]
@@ -694,16 +710,24 @@ def enrich_road_routes(trip_data: Dict[str, Any], config: Config) -> None:
                 _smooth_rail_polyline(fallback, passes=2) if (fallback and mode == "train") else fallback
             )
 
+    # Recompute total_km if any cruise leg updated its sea distance
+    if cruise_count and isinstance(trip_data.get("summary"), dict):
+        trip_data["summary"]["total_km"] = int(
+            round(sum(float(s.get("distance_from_prev_km") or 0.0) for s in stops[1:]))
+        )
+
     if cache_dirty:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         cache_path.write_text(json.dumps(route_cache), encoding="utf-8")
-    if drive_count or train_count:
+    if drive_count or train_count or cruise_count:
         parts = []
         if drive_count:
             parts.append(f"{drive_count} road-trip legs")
         if train_count:
             parts.append(f"{train_count} rail legs")
-        print(f"[Stage 1] Attached overland corridor geometry for {' and '.join(parts)}.")
+        if cruise_count:
+            parts.append(f"{cruise_count} cruise sea legs")
+        print(f"[Stage 1] Attached route geometry for {', '.join(parts)}.")
 
 
 def reverse_geocode_clusters(clusters: Sequence[RawCluster]) -> List[Dict[str, str]]:
@@ -962,6 +986,7 @@ def _finalize_trip_dict(
     total_flights = sum(1 for s in stops if s["transport_mode"] == "flight")
     total_drives = sum(1 for s in stops if s["transport_mode"] == "drive")
     total_trains = sum(1 for s in stops if s["transport_mode"] == "train")
+    total_cruises = sum(1 for s in stops if s["transport_mode"] == "cruise")
     unique_cities = len({s["label"] for s in stops})
 
     furthest_stop = {"city": "N/A", "distance_km": 0}
@@ -990,6 +1015,7 @@ def _finalize_trip_dict(
             "total_flights": total_flights,
             "total_drives": total_drives,
             "total_trains": total_trains,
+            "total_cruises": total_cruises,
             "unique_cities": unique_cities,
             "furthest_stop": furthest_stop,
         },
@@ -1492,6 +1518,8 @@ def format_itinerary_table(trip_data: Dict[str, Any]) -> str:
             mode = "road"
         elif mode == "train" and s.get("route_coords"):
             mode = "rail"
+        elif mode == "cruise" and s.get("route_coords"):
+            mode = "cruise"
         if s.get("skip_photo") or not s.get("hero_photo_id"):
             hero = (
                 "(map-only — photos disabled)"
@@ -1510,11 +1538,12 @@ def format_itinerary_table(trip_data: Dict[str, Any]) -> str:
     fur_disp, _ = format_distance(float(furthest.get("distance_km", 0)), units)
     photo_stops_count = sum(1 for s in stops if not s.get("skip_photo") and s.get("hero_photo_id"))
     trains_part = f"Trains: {summary.get('total_trains', 0)}  |  " if summary.get("total_trains", 0) > 0 else ""
+    cruises_part = f"Cruises: {summary.get('total_cruises', 0)}  |  " if summary.get("total_cruises", 0) > 0 else ""
     lines.append(
         f"Summary Stats:  Total Distance: {int(round(tot_disp)):,} {unit_lbl}  |  "
         f"Flights: {summary.get('total_flights', 0)}  |  "
         f"Roadtrips: {summary.get('total_drives', 0)}  |  "
-        f"{trains_part}"
+        f"{trains_part}{cruises_part}"
         f"Unique Cities: {summary.get('unique_cities', 0)}  |  "
         f"Photo Stops: {photo_stops_count}  |  "
         f"Furthest: {furthest.get('city', 'N/A')} ({int(round(fur_disp)):,} {unit_lbl})"
@@ -1660,6 +1689,8 @@ def build_trip_data_from_itinerary(
                 transport_mode = "drive"
             elif raw_mode in {"train", "rail", "hsr", "high_speed_rail", "bullet_train"}:
                 transport_mode = "train"
+            elif raw_mode in {"cruise", "ship", "boat", "ferry", "sea"}:
+                transport_mode = "cruise"
             elif raw_mode == "flight":
                 transport_mode = "flight"
             else:

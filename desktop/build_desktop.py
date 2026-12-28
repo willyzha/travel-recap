@@ -47,6 +47,8 @@ def build() -> None:
         "--collect-data",
         "reverse_geocoder",
         "--collect-data",
+        "searoute",
+        "--collect-data",
         "imageio_ffmpeg",
         "--hidden-import",
         "uvicorn.logging",

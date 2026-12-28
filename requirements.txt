@@ -2,6 +2,7 @@ requests>=2.31.0
 python-dotenv>=1.0.1
 reverse_geocoder>=1.5.1
 geonamescache>=3.0.0
+searoute>=1.4.0
 setuptools>=70.0.0
 playwright>=1.49.0
 imageio-ffmpeg>=0.5.1

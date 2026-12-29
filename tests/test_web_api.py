@@ -278,9 +278,10 @@ def test_basemap_config_and_render_request_validation() -> None:
     from core.config import Config
     from web.app import RenderRequest
 
-    assert Config().basemap == "sentinel"
-    assert RenderRequest().basemap == "sentinel"
-    assert RenderRequest(basemap="esri").basemap == "esri"
+    assert Config().basemap == "esri"
+    assert RenderRequest().basemap == "esri"
+    assert RenderRequest(basemap="physical").basemap == "physical"
+    assert RenderRequest(basemap="sentinel").basemap == "sentinel"
     assert RenderRequest(draft=True, outro_sec=16.0).outro_sec == 16.0
 
 

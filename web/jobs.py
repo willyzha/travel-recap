@@ -172,7 +172,7 @@ class JobManager:
             person_name=str(raw.get("person_name") or ""),
             theme=str(raw.get("theme") or "editorial"),
             units=str(raw.get("units") or "km"),
-            basemap=str(raw.get("basemap") or "sentinel"),
+            basemap=str(raw.get("basemap") or "esri"),
             show_photos=bool(raw.get("show_photos", True)),
             skip_home_base_photos=bool(raw.get("skip_home_base_photos", True)),
             fetch_road_routes=bool(raw.get("fetch_road_routes", True)),

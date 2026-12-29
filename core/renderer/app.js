@@ -16,7 +16,8 @@
   const DATA_URL = params.get("data") || "/data/trip_data.json";
   const THEME = (params.get("theme") || "editorial").toLowerCase() === "apple" ? "apple" : "editorial";
   const URL_UNITS = (params.get("units") || "").toLowerCase();
-  const BASEMAP = (params.get("basemap") || "sentinel").toLowerCase() === "esri" ? "esri" : "sentinel";
+  const RAW_BASEMAP = (params.get("basemap") || "esri").toLowerCase();
+  const BASEMAP = (RAW_BASEMAP === "physical" || RAW_BASEMAP === "sentinel") ? RAW_BASEMAP : "esri";
   const PHOTOS_BASE = (params.get("photosBase") || "").replace(/\/+$/, "");
   const CACHE_BUST = params.get("v") || "";
   const SHOW_PHOTOS_PARAM = (params.get("showPhotos") || "").toLowerCase();
@@ -24,7 +25,7 @@
   const IS_EDITORIAL = THEME === "editorial";
   const KM_TO_MILES = 0.621371192;
 
-  document.body.className = "theme-" + THEME;
+  document.body.className = `theme-${THEME} basemap-${BASEMAP}`;
 
   const DEG2RAD = Math.PI / 180;
   const RAD2DEG = 180 / Math.PI;
@@ -745,15 +746,46 @@
       return base;
     }
 
-    const satelliteTiles = BASEMAP === "sentinel"
-      ? ["https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg"]
-      : ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"];
-    const satelliteAttribution = BASEMAP === "sentinel"
-      ? "Sentinel-2 cloudless © EOX"
-      : "Imagery © Esri";
-    const satelliteMaxZoom = BASEMAP === "sentinel" ? 13 : 17;
+    const BASEMAP_PRESETS = {
+      // Capped at maxzoom 6 so ESRI stays in its uniform bright sunlit green + turquoise ocean mosaic
+      // and never swaps to z7-z8+ dark navy / grey urban orthophotos during camera zoom-ins.
+      esri: {
+        tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+        attribution: "Imagery © Esri",
+        maxzoom: 6,
+        oceanColor: "#15547a",
+        rasterBrightnessMin: 0.08,
+        rasterSaturation: 0.16,
+        rasterContrast: 0.02,
+        skyColor: "#64b5f6",
+        horizonColor: "#bae2ff",
+      },
+      physical: {
+        tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Physical_Map/MapServer/tile/{z}/{y}/{x}"],
+        attribution: "Physical Map © Esri / US National Park Service",
+        maxzoom: 8,
+        oceanColor: "#7cb6dc",
+        rasterBrightnessMin: 0.0,
+        rasterSaturation: 0.10,
+        rasterContrast: 0.04,
+        skyColor: "#7ec4f8",
+        horizonColor: "#c9e8ff",
+      },
+      sentinel: {
+        tiles: ["https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg"],
+        attribution: "Sentinel-2 cloudless © EOX",
+        maxzoom: 13,
+        oceanColor: "#17426b",
+        rasterBrightnessMin: 0.10,
+        rasterSaturation: 0.22,
+        rasterContrast: 0.02,
+        skyColor: "#5eaef5",
+        horizonColor: "#b7dfff",
+      },
+    };
+    const basemapCfg = BASEMAP_PRESETS[BASEMAP] || BASEMAP_PRESETS.esri;
 
-    // Initialize MapLibre GL JS v5 with satellite raster tiles
+    // Initialize MapLibre GL JS v5 with bright earth raster tiles
     const map = new maplibregl.Map({
       container: "map",
       center: startCenter,
@@ -770,10 +802,10 @@
         sources: {
           "esri-satellite": {
             type: "raster",
-            tiles: satelliteTiles,
+            tiles: basemapCfg.tiles,
             tileSize: 256,
-            maxzoom: satelliteMaxZoom,
-            attribution: satelliteAttribution,
+            maxzoom: basemapCfg.maxzoom,
+            attribution: basemapCfg.attribution,
           },
         },
         layers: [
@@ -781,7 +813,7 @@
             id: "ocean-backdrop",
             type: "background",
             paint: {
-              "background-color": IS_EDITORIAL ? "#0b1a28" : "#0b2036",
+              "background-color": basemapCfg.oceanColor,
             },
           },
           {
@@ -789,9 +821,9 @@
             type: "raster",
             source: "esri-satellite",
             paint: {
-              "raster-brightness-min": 0.05,
-              "raster-saturation": IS_EDITORIAL ? -0.04 : 0.06,
-              "raster-contrast": 0.05,
+              "raster-brightness-min": basemapCfg.rasterBrightnessMin,
+              "raster-saturation": basemapCfg.rasterSaturation,
+              "raster-contrast": basemapCfg.rasterContrast,
               "raster-fade-duration": 0,
             },
           },
@@ -803,6 +835,8 @@
       map.on("style.load", () => {
         map.setProjection({ type: "globe" });
         map.setSky({
+          "sky-color": basemapCfg.skyColor,
+          "horizon-color": basemapCfg.horizonColor,
           // Keep atmosphere blend constant across z0-z9 so sky haze never shifts brightness when zooming into stops
           "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 1, 9, 1, 11, 0],
         });

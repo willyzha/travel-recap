@@ -521,14 +521,15 @@
             </div>
             <div>
               <div class="label-row">
-                <label>Satellite Imagery</label>
-                <button class="field-reset" type="button" data-reset-for="basemap" title="Reset to Sentinel-2 Cloudless">↺ Reset</button>
+                <label>Earth Map Style</label>
+                <button class="field-reset" type="button" data-reset-for="basemap" title="Reset to Bright Sunlit Satellite">↺ Reset</button>
               </div>
               <select id="basemap">
-                <option value="sentinel" selected>Sentinel-2 Cloudless (Default)</option>
-                <option value="esri">ESRI World Imagery (Classic)</option>
+                <option value="esri" selected>Bright Sunlit Satellite (Default)</option>
+                <option value="physical">Light-Green Physical Relief</option>
+                <option value="sentinel">Bright Sentinel-2 Cloudless</option>
               </select>
-              <div class="hint">Sentinel-2 keeps ocean & land tones uniform across zooms.</div>
+              <div class="hint">Sunlit green land &amp; turquoise oceans — locked to uniform zoom tiles for zero flicker.</div>
             </div>
             <div>
               <div class="label-row">
@@ -1324,7 +1325,7 @@ function getAdvDefault(id) {
     case "people-mode": return "any";
     case "person-name": return "";
     case "fps": return "30";
-    case "basemap": return "sentinel";
+    case "basemap": return "esri";
     case "outro-sec": return "18";
     case "start-from-home": return true;
     case "skip-home-photos": return true;

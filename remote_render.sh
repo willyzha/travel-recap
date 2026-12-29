@@ -22,7 +22,7 @@ if [[ -f ".env" ]]; then
   SHOW_PHOTOS="$(grep -E '^SHOW_PHOTOS=' .env | tail -n1 | cut -d= -f2- || echo true)"
   THEME="$(grep -E '^THEME=' .env | tail -n1 | cut -d= -f2- || echo editorial)"
   UNITS="$(grep -E '^UNITS=' .env | tail -n1 | cut -d= -f2- || echo km)"
-  BASEMAP="$(grep -E '^BASEMAP=' .env | tail -n1 | cut -d= -f2- || echo sentinel)"
+  BASEMAP="$(grep -E '^BASEMAP=' .env | tail -n1 | cut -d= -f2- || echo esri)"
   AUDIO_PATH="$(grep -E '^AUDIO_PATH=' .env | tail -n1 | cut -d= -f2- || true)"
 else
   YEAR="2026"
@@ -34,7 +34,7 @@ else
   SHOW_PHOTOS="true"
   THEME="editorial"
   UNITS="km"
-  BASEMAP="sentinel"
+  BASEMAP="esri"
   AUDIO_PATH=""
 fi
 

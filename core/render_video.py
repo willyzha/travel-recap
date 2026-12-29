@@ -1089,7 +1089,7 @@ if __name__ == "__main__":
     parser.add_argument("--outro", type=float, default=None, help="Override OUTRO_SEC.")
     parser.add_argument("--theme", choices=["editorial", "apple"], default=None, help="Visual style theme.")
     parser.add_argument("--units", choices=["km", "mi"], default=None, help="Distance units ('km' or 'mi').")
-    parser.add_argument("--basemap", choices=["sentinel", "esri"], default=None, help="Satellite basemap ('sentinel' or 'esri').")
+    parser.add_argument("--basemap", choices=["esri", "physical", "sentinel"], default=None, help="Earth map style ('esri', 'physical', or 'sentinel').")
     parser.add_argument("--nvenc", action="store_true", help="Force GPU WebGL + h264_nvenc.")
     parser.add_argument("--workers", type=int, default=0, help="Render worker count (1 for GPU).")
     parser.add_argument("--lossless-frames", action="store_true", help="Pipe PNG frames instead of JPEG.")

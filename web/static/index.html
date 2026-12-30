@@ -188,6 +188,16 @@
       background: rgba(232, 132, 76, 0.07);
     }
     .stops-table input.edit-nickname::placeholder { color: rgba(154, 160, 173, 0.7); }
+    .loc-warning-banner {
+      margin-top: 10px; padding: 10px 14px; border-radius: 10px;
+      background: rgba(245, 158, 11, 0.13); border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fde68a; font-size: 13px; line-height: 1.45;
+    }
+    .stops-table tr.has-loc-warning { background: rgba(245, 158, 11, 0.06); }
+    .stops-table tr.has-loc-warning input.edit-label { border-color: rgba(245, 158, 11, 0.75); }
+    .stops-table input.edit-label.is-invalid { border-color: var(--danger); background: rgba(239, 68, 68, 0.10); }
+    .loc-warning { font-size: 11px; line-height: 1.35; color: #fcd34d; background: rgba(245, 158, 11, 0.12); border: 1px solid rgba(245, 158, 11, 0.35); border-radius: 6px; padding: 4px 7px; }
+    .loc-error { font-size: 11px; line-height: 1.35; color: #fca5a5; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 6px; padding: 4px 7px; }
     .dist-sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
     .home-pill { display: inline-block; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); border: 1px solid rgba(232, 132, 76, 0.35); border-radius: 999px; padding: 1px 6px; margin-top: 3px; }
     .thumb-btn {
@@ -595,6 +605,7 @@
         </div>
       </div>
       <div class="status-line" id="summary-line" style="margin-top: 0;"></div>
+      <div class="loc-warning-banner hidden" id="location-warnings-banner"></div>
       <div class="table-wrap">
         <table class="stops-table">
           <thead>
@@ -1864,10 +1875,26 @@ function renderStopsTable(tripData) {
   tbody.innerHTML = "";
   const stops = tripData.stops || [];
 
+  const warnedCount = stops.filter((s) => Boolean(s.location_warning)).length;
+  const warnBanner = document.getElementById("location-warnings-banner");
+  if (warnBanner) {
+    if (warnedCount > 0) {
+      warnBanner.textContent = `⚠ ${pluralize(warnedCount, "stop has", "stops have")} a map pin that needs review (highlighted below). Pick a known city from the Map Location dropdown to update the pin — your Display Nickname will be kept for the video.`;
+      warnBanner.classList.remove("hidden");
+    } else {
+      warnBanner.classList.add("hidden");
+    }
+  }
+
   stops.forEach((s, i) => {
     const tr = document.createElement("tr");
     tr.dataset.idx = i;
     tr.dataset.uid = s.uid || "";
+    const mapLocVal = s.map_location || s.label || "";
+    tr.dataset.validMapLoc = mapLocVal;
+    if (s.location_warning) {
+      tr.classList.add("has-loc-warning");
+    }
 
     const thumbFile = (!s.skip_photo && s.hero_photo_path) ? s.hero_photo_path.split("/").pop() : "";
     const thumbHtml = thumbFile
@@ -1886,8 +1913,10 @@ function renderStopsTable(tripData) {
          <div class="dist-sub">${legDist} ${units}</div>`;
 
     const homeTag = s.is_home_base ? `<div class="home-pill">Home Base</div>` : "";
-    const mapLocVal = s.map_location || s.label || "";
     const nickVal = s.nickname || "";
+    const warnHtml = s.location_warning
+      ? `<div class="loc-warning">⚠ ${escAttr(s.location_warning)}</div>`
+      : "";
     tr.innerHTML = `
       <td>
         <div class="order-cell">
@@ -1902,10 +1931,12 @@ function renderStopsTable(tripData) {
       <td>
         <div class="loc-cell">
           <div class="city-suggestions">
-            <input class="edit-label" value="${escAttr(mapLocVal)}" placeholder="Map pin location…" autocomplete="off" title="Map pin location (moves marker on the globe)" />
+            <input class="edit-label" value="${escAttr(mapLocVal)}" placeholder="Search known city (moves map pin)…" autocomplete="off" title="Known map pin location — must match an offline city from the dropdown" />
             <div class="city-list hidden"></div>
           </div>
-          <input class="edit-nickname" value="${escAttr(nickVal)}" placeholder="Display nickname (optional — shown in video)" autocomplete="off" title="Optional nickname shown in the video without moving the map pin" />
+          <input class="edit-nickname" value="${escAttr(nickVal)}" placeholder="Display nickname (any language / landmark — shown in video)" autocomplete="off" title="Optional nickname shown in the video without moving the map pin" />
+          ${warnHtml}
+          <div class="loc-error hidden"></div>
           ${homeTag}
         </div>
       </td>
@@ -1952,10 +1983,13 @@ function renderStopsTable(tripData) {
     const labelInput = tr.querySelector(".edit-label");
     const nickInput = tr.querySelector(".edit-nickname");
     const labelList = tr.querySelector(".city-list");
+    const locErrEl = tr.querySelector(".loc-error");
     let pickedSuggestion = false;
     labelInput.addEventListener("input", () => {
       delete tr.dataset.lat;
       delete tr.dataset.lon;
+      labelInput.classList.remove("is-invalid");
+      if (locErrEl) locErrEl.classList.add("hidden");
     });
     wireCityAutocomplete(
       labelInput,
@@ -1972,12 +2006,26 @@ function renderStopsTable(tripData) {
       },
       { floating: true }
     );
-    labelInput.onchange = () => {
+    labelInput.onchange = async () => {
       if (pickedSuggestion) {
         pickedSuggestion = false;
         return;
       }
-      syncItinerary(collectStopEdits(), "Updating stop location & routes…");
+      const attempted = labelInput.value.trim();
+      try {
+        await syncItinerary(collectStopEdits(), "Updating stop location & routes…");
+      } catch (err) {
+        // Strict validation rejected unknown map location: revert pin input so other rows stay editable,
+        // and show clear guidance inline right beneath this stop.
+        labelInput.value = tr.dataset.validMapLoc || mapLocVal;
+        labelInput.classList.add("is-invalid");
+        if (locErrEl) {
+          locErrEl.textContent = err && err.message
+            ? err.message
+            : `"${attempted}" was not found. Pick a nearby city from the dropdown and put custom names in Display Nickname.`;
+          locErrEl.classList.remove("hidden");
+        }
+      }
     };
     nickInput.onchange = () => syncItinerary(collectStopEdits(), "Saving display nickname…");
     tr.querySelector(".edit-date").onchange = () => syncItinerary(collectStopEdits(), "Saving date edit…");

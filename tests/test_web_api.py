@@ -56,7 +56,9 @@ def test_web_scan_edit_and_download_flow(tmp_path: Path) -> None:
             {
                 "uid": s["uid"],
                 "index": s["index"],
-                "label": "Boston Harbor, MA" if s["index"] == 1 else s["label"],
+                "label": s["label"],
+                "map_location": s.get("map_location") or s["label"],
+                "nickname": "Boston Harbor, MA" if s["index"] == 1 else (s.get("nickname") or ""),
                 "transport_mode": "train" if s["index"] == 1 else s["transport_mode"],
                 "skip_photo": s["skip_photo"],
                 "deleted": False,
@@ -382,7 +384,9 @@ def test_save_and_resume_app_state_across_restart(tmp_path: Path) -> None:
             {
                 "uid": s["uid"],
                 "index": s["index"],
-                "label": "Boston Custom Edit, MA" if s["index"] == 1 else s["label"],
+                "label": s["label"],
+                "map_location": s.get("map_location") or s["label"],
+                "nickname": "Boston Custom Edit, MA" if s["index"] == 1 else (s.get("nickname") or ""),
                 "transport_mode": s["transport_mode"],
                 "skip_photo": s["skip_photo"],
                 "deleted": False,
@@ -552,6 +556,8 @@ def test_edit_stop_location_updates_coords_and_home_base_tag(tmp_path: Path) -> 
                     "uid": s["uid"],
                     "index": s["index"],
                     "label": s["label"],
+                    "map_location": s.get("map_location") or s["label"],
+                    "nickname": s.get("nickname") or "",
                     "transport_mode": s["transport_mode"],
                     "skip_photo": s["skip_photo"],
                     "deleted": False,
@@ -561,10 +567,18 @@ def test_edit_stop_location_updates_coords_and_home_base_tag(tmp_path: Path) -> 
                 out.append(item)
             return out
 
-        # 1. Rename Home Base stop #0 ("New York City, NY") -> "Miami, FL" AND stop #1 -> custom landmark "Boston Harbor, MA"
+        # 1. Move Home Base stop #0 ("New York City, NY") -> "Miami, FL" AND give stop #1 a custom nickname "Boston Harbor, MA"
         r1 = client.put(
             f"/api/jobs/{job_id}/itinerary",
-            json={"stops": _edits_from(stops, {0: {"label": "Miami, FL"}, 1: {"label": "Boston Harbor, MA"}})},
+            json={
+                "stops": _edits_from(
+                    stops,
+                    {
+                        0: {"label": "Miami, FL", "map_location": "Miami, FL"},
+                        1: {"map_location": stops[1]["label"], "nickname": "Boston Harbor, MA"},
+                    },
+                )
+            },
         )
         assert r1.status_code == 200, r1.text
         s1 = r1.json()["trip_data"]["stops"]
@@ -572,31 +586,38 @@ def test_edit_stop_location_updates_coords_and_home_base_tag(tmp_path: Path) -> 
         assert s1[0]["label"] == "Miami, FL"
         assert abs(s1[0]["lat"] - 25.77) < 0.2 and abs(s1[0]["lon"] - (-80.19)) < 0.2
         assert s1[0]["is_home_base"] is False
-        # Stop #1 kept Boston coordinates (custom landmark) AND leg #1 distance/mode updated for Miami -> Boston (~2025 km flight)
+        # Stop #1 kept Boston coordinates (custom nickname) AND leg #1 distance/mode updated for Miami -> Boston (~2025 km flight)
         assert s1[1]["label"] == "Boston Harbor, MA"
         assert abs(s1[1]["lat"] - orig_boston_lat) < 1e-4 and abs(s1[1]["lon"] - orig_boston_lon) < 1e-4
         assert s1[1]["distance_from_prev_km"] > orig_leg1_km + 1200
         assert s1[1]["transport_mode"] == "flight"
 
-        # 2. Rename stop #0 back to "New York City, NY" -> moves back to NYC and restores Home Base tag
+        # 2. Move stop #0 back to "New York City, NY" -> moves back to NYC and restores Home Base tag
         r2 = client.put(
             f"/api/jobs/{job_id}/itinerary",
-            json={"stops": _edits_from(s1, {0: {"label": "New York City, NY"}})},
+            json={"stops": _edits_from(s1, {0: {"label": "New York City, NY", "map_location": "New York City, NY"}})},
         )
         assert r2.status_code == 200, r2.text
         s2 = r2.json()["trip_data"]["stops"]
         assert abs(s2[0]["lat"] - 40.7128) < 0.1
         assert s2[0]["is_home_base"] is True
 
-        # 3. Rename Home Base stop #0 to custom non-city label ("My Cabin") -> clears lingering Home Base tag
+        # 3. Trying to put an unknown non-city ("My Cabin") into map_location is strictly rejected (HTTP 400)
+        r3_bad = client.put(
+            f"/api/jobs/{job_id}/itinerary",
+            json={"stops": _edits_from(s2, {0: {"label": "My Cabin", "map_location": "My Cabin"}})},
+        )
+        assert r3_bad.status_code == 400
+
+        # 3b. Putting "My Cabin" into nickname while keeping valid map_location succeeds cleanly
         r3 = client.put(
             f"/api/jobs/{job_id}/itinerary",
-            json={"stops": _edits_from(s2, {0: {"label": "My Cabin"}})},
+            json={"stops": _edits_from(s2, {0: {"map_location": "New York City, NY", "nickname": "My Cabin"}})},
         )
         assert r3.status_code == 200, r3.text
         s3 = r3.json()["trip_data"]["stops"]
         assert s3[0]["label"] == "My Cabin"
-        assert s3[0]["is_home_base"] is False
+        assert s3[0]["map_location"] == "New York City, NY"
 
         # 4. Insert a manual stop at "New York City, NY" -> gets Home Base tag automatically
         edits_ins = _edits_from(s3, {})
@@ -818,6 +839,151 @@ def test_outro_summary_overrides_and_demo_portrait_landscape_photos(tmp_path: Pa
         assert td2["summary"]["total_km"] == auto_km
         assert td2["summary"]["total_flights"] == auto_flights
         assert td2["summary_overrides"] == {}
+    finally:
+        job_manager._jobs.clear()
+        job_manager._jobs.update(old_jobs)
+        job_manager.jobs_root = old_root
+
+
+def test_strict_map_location_and_graceful_chinese_migration(tmp_path: Path) -> None:
+    """Strict offline map-pin validation + graceful migration of legacy Chinese/invalid saved stops."""
+    import json
+    from web.app import job_manager
+
+    old_root = job_manager.jobs_root
+    old_jobs = dict(job_manager._jobs)
+    job_manager.jobs_root = tmp_path
+    job_manager._jobs.clear()
+    try:
+        client = TestClient(app)
+        scan = client.post("/api/scan", json={"source": "demo", "year": 2026})
+        assert scan.status_code == 200
+        job_id = scan.json()["job_id"]
+        job = job_manager.get_job(job_id)
+        assert job is not None and job.trip_data is not None and job.config is not None
+
+        # 1. Strict validation: typing an unknown landmark into map_location returns HTTP 400
+        stops = job.trip_data["stops"]
+        bad_edits = [
+            {
+                "uid": s["uid"],
+                "index": s["index"],
+                "label": s["label"],
+                "map_location": "圣米歇尔山, France" if s["index"] == 1 else (s.get("map_location") or s["label"]),
+                "nickname": s.get("nickname") or "",
+                "transport_mode": s["transport_mode"],
+                "skip_photo": s["skip_photo"],
+                "deleted": False,
+            }
+            for s in stops
+        ]
+        bad_resp = client.put(f"/api/jobs/{job_id}/itinerary", json={"stops": bad_edits})
+        assert bad_resp.status_code == 400
+        assert "offline city database" in bad_resp.json()["detail"].lower()
+
+        # 2. Simulate a pre-update saved job on disk with Chinese & mismatched names in map_location
+        legacy_stops = [
+            {
+                "uid": "s0", "index": 0, "label": "渥太华, Canada", "map_location": "渥太华, Canada",
+                "nickname": "", "city": "渥太华", "region": "Canada", "country_code": "CA",
+                "lat": 45.4112, "lon": -75.6981, "start_date": "2026-01-01T12:00:00Z", "end_date": "2026-01-01T12:00:00Z",
+                "photo_count": 5, "is_home_base": True, "skip_photo": True, "distance_from_prev_km": 0.0,
+                "transport_mode": None, "route_coords": None, "corridor_waypoints": [],
+            },
+            {
+                "uid": "s1", "index": 1, "label": "巴黎, France", "map_location": "巴黎, France",
+                "nickname": "", "city": "巴黎", "region": "France", "country_code": "FR",
+                "lat": 48.8534, "lon": 2.3488, "start_date": "2026-04-25T12:00:00Z", "end_date": "2026-04-25T12:00:00Z",
+                "photo_count": 5, "is_home_base": False, "skip_photo": True, "distance_from_prev_km": 5649.4,
+                "transport_mode": "flight", "route_coords": None, "corridor_waypoints": [],
+            },
+            {
+                # Invalid landmark name stuck at North American coordinates (Saint-Michel, QC)
+                "uid": "s2", "index": 2, "label": "圣米歇尔山, France", "map_location": "圣米歇尔山, France",
+                "nickname": "", "city": "圣米歇尔山", "region": "France", "country_code": "FR",
+                "lat": 45.5676, "lon": -73.6217, "start_date": "2026-05-01T12:00:00Z", "end_date": "2026-05-01T12:00:00Z",
+                "photo_count": 5, "is_home_base": False, "skip_photo": True, "distance_from_prev_km": 5504.4,
+                "transport_mode": "train", "route_coords": None, "corridor_waypoints": [],
+            },
+            {
+                # Chinese alias stuck at North American coordinates — offline resolver matches Brugge, Belgium!
+                "uid": "s3", "index": 3, "label": "布鲁日, Belgium", "map_location": "布鲁日, Belgium",
+                "nickname": "", "city": "布鲁日", "region": "Belgium", "country_code": "BE",
+                "lat": 43.7064, "lon": -79.3986, "start_date": "2026-05-04T12:00:00Z", "end_date": "2026-05-04T12:00:00Z",
+                "photo_count": 5, "is_home_base": False, "skip_photo": True, "distance_from_prev_km": 500.0,
+                "transport_mode": "cruise", "route_coords": None, "corridor_waypoints": [],
+            },
+            {
+                "uid": "s4", "index": 4, "label": "伦敦, England", "map_location": "伦敦, England",
+                "nickname": "", "city": "伦敦", "region": "England", "country_code": "US",
+                "lat": 51.5085, "lon": -0.1257, "start_date": "2026-05-05T12:00:00Z", "end_date": "2026-05-05T12:00:00Z",
+                "photo_count": 5, "is_home_base": False, "skip_photo": True, "distance_from_prev_km": 5955.0,
+                "transport_mode": "cruise", "route_coords": None, "corridor_waypoints": [],
+            },
+        ]
+        job.trip_data["stops"] = legacy_stops
+        job.config.trip_data_path.write_text(json.dumps(job.trip_data, indent=2), encoding="utf-8")
+        job_manager.save_job(job)
+
+        # Simulate restart + resume
+        job_manager._jobs.clear()
+        job_manager._load_persisted_jobs()
+        resumed = client.get(f"/api/jobs/{job_id}/resume")
+        assert resumed.status_code == 200, resumed.text
+        ms = resumed.json()["trip_data"]["stops"]
+
+        # s0: Ottawa Chinese moved to nickname, canonical English in map_location, no warning
+        assert ms[0]["map_location"] == "Ottawa, Canada"
+        assert ms[0]["nickname"] == "渥太华, Canada"
+        assert ms[0]["label"] == "渥太华, Canada"
+        assert not ms[0].get("location_warning")
+
+        # s1: Paris Chinese moved to nickname, canonical English in map_location, no warning
+        assert ms[1]["map_location"] == "Paris, France"
+        assert ms[1]["nickname"] == "巴黎, France"
+        assert not ms[1].get("location_warning")
+
+        # s2: Unrecognized landmark stuck in Canada -> nickname preserved + clear location_warning!
+        assert ms[2]["nickname"] == "圣米歇尔山, France"
+        assert ms[2]["label"] == "圣米歇尔山, France"
+        assert "Canada" in ms[2]["map_location"]
+        assert ms[2].get("location_warning") and "France" in ms[2]["location_warning"]
+
+        # s3: Bruges Chinese alias auto-snapped from North America -> Brugge, Belgium!
+        assert ms[3]["map_location"] == "Brugge, Belgium"
+        assert ms[3]["nickname"] == "布鲁日, Belgium"
+        assert abs(ms[3]["lat"] - 51.2089) < 0.05 and abs(ms[3]["lon"] - 3.2242) < 0.05
+        assert not ms[3].get("location_warning")
+
+        # s4: London UK fixed cc="GB" + distance from Bruges is now ~240 km (not 5,955 km!)
+        assert ms[4]["map_location"] == "London, UK"
+        assert ms[4]["nickname"] == "伦敦, England"
+        assert ms[4]["country_code"] == "GB"
+        assert ms[4]["distance_from_prev_km"] < 350.0
+
+        # 3. User fixes s2 by picking a valid nearby French city ("Avranches, France") -> warning clears & distances fix!
+        fix_edits = [
+            {
+                "uid": s["uid"],
+                "index": s["index"],
+                "label": s["label"],
+                "map_location": "Avranches, France" if s["uid"] == "s2" else s["map_location"],
+                "nickname": s.get("nickname") or "",
+                "transport_mode": s["transport_mode"],
+                "skip_photo": s["skip_photo"],
+                "deleted": False,
+            }
+            for s in ms
+        ]
+        fixed_resp = client.put(f"/api/jobs/{job_id}/itinerary", json={"stops": fix_edits})
+        assert fixed_resp.status_code == 200, fixed_resp.text
+        fs = fixed_resp.json()["trip_data"]["stops"]
+        assert fs[2]["map_location"] == "Avranches, France"
+        assert fs[2]["nickname"] == "圣米歇尔山, France"
+        assert fs[2]["label"] == "圣米歇尔山, France"
+        assert not fs[2].get("location_warning")
+        assert fs[2]["distance_from_prev_km"] < 350.0  # Paris -> Mont-Saint-Michel (~275 km)
+        assert fs[3]["distance_from_prev_km"] < 700.0  # Mont-Saint-Michel -> Bruges (~600 km)
     finally:
         job_manager._jobs.clear()
         job_manager._jobs.update(old_jobs)

@@ -132,10 +132,46 @@ def _lookup_major_city_offline(lat: float, lon: float) -> Optional[Dict[str, Any
     return best_city
 
 
+# Common Traditional -> Simplified CJK characters used in international place names (offline folding)
+_CJK_TRAD_TO_SIMP = str.maketrans(
+    "華倫國馬羅維溫廣東薩爾蘭亞萊凱聖歐紐約島灣臺廈蘇寧慶濟瀋長門陽漢鄭開麗愛奧圖盧達邁費諾貝麥賓頓遜庫衛澤魯齊裡裏鎮區縣歷紅藍綠黃銀鐵橋場園宮廟樓機車線風雲龍鳳邊關飛頭點書畫樂學會經貿業產發電視運動輪軍戰勝團圓莊廬應懷總戶揚換擁據數斷時晉暢曉條來楊傑極構楓標樹橫櫻權歡歲歸氣匯湯溝滄滿漁演漲漸潔潛潤潮濃濤濱濰灘烏無熱猶瑪環現畢當監碩確禮離種積競築納綿義聯興舊艦艱藝處號補裝見親觀覺計設許訴詞試詩話詳語誠誤說請讀誰調談論諸謝證識譯議護譽財貢貨質購賽贊趙趕躍軒軟較載輔輕輛輝輩輯輸轉轍辭農過違遠適選遺還邏郵鄉鄧鄰釋針釣鐘鋼欽鈞鈕錢錦錫錯錄錶鍵鍾鏡鑄鑒閃閉問閒間閩閣閱闊闡陰陳陸險隨隱隻雙雜難霧靈靜韓韻響頁頂項順須預領頻顆題顏願類顧顯飄飯飲飾館馳驅駐駛駝駕駿騎驗驚驟體鬆髮鮮鯨鳴鴻鵝鶴鷹黨齒龜",
+    "华伦国马罗维温广东萨尔兰亚莱凯圣欧纽约岛湾台厦苏宁庆济沈长门阳汉郑开丽爱奥图卢达迈费诺贝麦宾顿逊库卫泽鲁齐里里镇区县历红蓝绿黄银铁桥场园宫庙楼机车线风云龙凤边关飞头点书画乐学会经贸业产发电视运动轮军战胜团圆庄卢应怀总户扬换拥据数断时晋畅晓条来杨杰极构枫标树横樱权欢岁归气汇汤沟沧满渔演涨渐洁潜润潮浓涛滨潍滩乌无热犹玛环现毕当监硕确礼离种积竞筑纳绵义联兴旧舰艰艺处号补装见亲观觉计设许诉词试诗话详语诚误说请读谁调谈论诸谢证识译议护誉财贡货质购赛赞赵赶跃轩软较载辅轻辆辉辈辑输转辙辞农过违远适选遗还逻邮乡邓邻释针钓钟钢钦钧钮钱锦锡错录表键钟镜铸鉴闪闭问闲间闽阁阅阔阐阴陈陆险随隐只双杂难雾灵静韩韵响页顶项顺须预领频颗题颜愿类顾显飘饭饮饰馆驰驱驻驶驼驾骏骑验惊骤体松发鲜鲸鸣鸿鹅鹤鹰党齿龟",
+)
+
+_COUNTRY_ALIASES_TO_CC: Dict[str, str] = {
+    "uk": "GB", "united kingdom": "GB", "great britain": "GB", "britain": "GB",
+    "england": "GB", "scotland": "GB", "wales": "GB", "northern ireland": "GB",
+    "us": "US", "usa": "US", "united states": "US", "united states of america": "US",
+    "canada": "CA",
+    "france": "FR", "belgium": "BE", "germany": "DE", "italy": "IT", "spain": "ES",
+    "switzerland": "CH", "netherlands": "NL", "holland": "NL", "austria": "AT",
+    "czechia": "CZ", "czech republic": "CZ", "greece": "GR", "portugal": "PT",
+    "japan": "JP", "south korea": "KR", "korea": "KR", "china": "CN", "taiwan": "TW",
+    "hong kong": "HK", "macau": "MO", "macao": "MO", "singapore": "SG", "thailand": "TH",
+    "vietnam": "VN", "malaysia": "MY", "indonesia": "ID", "australia": "AU",
+    "new zealand": "NZ", "mexico": "MX", "iceland": "IS", "norway": "NO", "sweden": "SE",
+    "denmark": "DK", "finland": "FI", "ireland": "IE", "turkey": "TR", "egypt": "EG",
+    "uae": "AE", "united arab emirates": "AE",
+    # Simplified Chinese country names (Traditional auto-folds via _CJK_TRAD_TO_SIMP)
+    "加拿大": "CA", "美国": "US", "法国": "FR", "比利时": "BE", "英国": "GB", "英格兰": "GB",
+    "苏格兰": "GB", "德国": "DE", "意大利": "IT", "西班牙": "ES", "瑞士": "CH", "荷兰": "NL",
+    "奥地利": "AT", "捷克": "CZ", "希腊": "GR", "葡萄牙": "PT", "日本": "JP", "韩国": "KR",
+    "中国": "CN", "台湾": "TW", "香港": "HK", "澳门": "MO", "新加坡": "SG", "泰国": "TH",
+    "越南": "VN", "马来西亚": "MY", "澳大利亚": "AU", "澳洲": "AU", "新西兰": "NZ",
+    "墨西哥": "MX", "冰岛": "IS", "挪威": "NO", "瑞典": "SE", "丹麦": "DK", "芬兰": "FI",
+    "爱尔兰": "IE", "土耳其": "TR", "埃及": "EG", "阿联酋": "AE",
+}
+
+
 def _fold_text(text: str) -> str:
-    """Accent-insensitive lowercase folding (e.g. 'Zürich' -> 'zurich', 'Montréal' -> 'montreal')."""
+    """Accent- and Traditional/Simplified-CJK-insensitive lowercase folding."""
     nfkd = unicodedata.normalize("NFKD", text)
-    return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower().strip()
+    stripped = "".join(ch for ch in nfkd if not unicodedata.combining(ch))
+    return stripped.translate(_CJK_TRAD_TO_SIMP).lower().strip()
+
+
+def _has_non_ascii(text: str) -> bool:
+    return any(ord(ch) > 127 for ch in text)
 
 
 def _city_region_tokens(c: Dict[str, Any]) -> set[str]:
@@ -145,6 +181,9 @@ def _city_region_tokens(c: Dict[str, Any]) -> set[str]:
     adm1_c = _fold_text(adm1_raw)
     country_c = _fold_text(_country_label(cc_c))
     tokens = {adm1_c, cc_c.lower(), country_c}
+    for alias, alias_cc in _COUNTRY_ALIASES_TO_CC.items():
+        if alias_cc == cc_c:
+            tokens.add(alias)
     if cc_c == "US":
         tokens.update({"us", "usa", "united states"})
         for full_name, abbr in US_STATE_ABBR.items():
@@ -161,7 +200,7 @@ def _city_region_tokens(c: Dict[str, Any]) -> set[str]:
                     break
         tokens.add("canada")
     elif cc_c == "GB":
-        tokens.update({"uk", "united kingdom", "great britain", "england", "scotland", "wales"})
+        tokens.update({"uk", "united kingdom", "great britain", "england", "scotland", "wales", "northern ireland"})
     tokens.discard("")
     return tokens
 
@@ -231,7 +270,8 @@ def search_cities_offline(query: str, limit: int = 8) -> List[Dict[str, Any]]:
                     matched_alt = alt_raw
                     best_alt_tier = 4
                     break
-                if q_len >= 3 and alt_f.startswith(q_city) and best_alt_tier < 1:
+                min_prefix = 2 if _has_non_ascii(q_city) else 3
+                if q_len >= min_prefix and alt_f.startswith(q_city) and best_alt_tier < 1:
                     matched_alt = alt_raw
                     best_alt_tier = 1
             tier = best_alt_tier
@@ -1743,15 +1783,80 @@ _US_STATE_FOLDED_TO_ABBR: Dict[str, str] = {k.lower(): v.lower() for k, v in US_
 _CA_PROV_FOLDED_TO_ABBR: Dict[str, str] = {k.lower(): v.lower() for k, v in CA_PROVINCE_ABBR.items()}
 
 
-def _resolve_stop_coords(
-    label: str, lat: Optional[float], lon: Optional[float], config: Config
-) -> Tuple[float, float, str, str, str]:
-    low = label.strip().lower()
-    raw_parts = [p.strip() for p in label.split(",") if p.strip()]
+def _infer_cc_from_qualifier(qual: str) -> Optional[str]:
+    """Return ISO country code if qualifier names a known country, US state, or CA province."""
+    q = _fold_text(qual)
+    if not q:
+        return None
+    if q in _COUNTRY_ALIASES_TO_CC:
+        return _COUNTRY_ALIASES_TO_CC[q]
+    if q.upper() in US_STATE_ABBR.values() or q in _US_STATE_FOLDED_TO_ABBR:
+        return "US"
+    if q.upper() in CA_PROVINCE_ABBR.values() or q in _CA_PROV_FOLDED_TO_ABBR:
+        return "CA"
+    for code, info in _get_geo_index()["countries"].items():
+        if _fold_text(str(info.get("name") or "")) == q or _fold_text(_country_label(code)) == q:
+            return code.upper()
+    return None
+
+
+def reverse_geocode_known_city_offline(lat: float, lon: float) -> Dict[str, Any]:
+    """Return the nearest known offline GeoNames city for (lat, lon) without any network calls."""
+    idx = _get_geo_index()
+    cities = idx["cities"]
+    c = _lookup_major_city_offline(lat, lon)
+    if c is None:
+        pt = np.array(_to_unit_xyz(lat, lon), dtype=np.float64)
+        _, nearest_idx = idx["tree"].query(pt, k=1)
+        c = cities[int(nearest_idx)]
+    name = str(c.get("name") or "")
+    cc = str(c.get("countrycode") or "").upper()
+    adm1 = str(c.get("admin1code") or "").strip()
+    map_loc = _format_geonames_label(name, cc, adm1)
+    region = adm1 if cc == "US" else (_country_label(cc) if cc else "")
+    dist_km = round(haversine_km(lat, lon, float(c["latitude"]), float(c["longitude"])), 1)
+    return {
+        "map_location": map_loc,
+        "city": name,
+        "region": region,
+        "country_code": cc or "US",
+        "lat": float(c["latitude"]),
+        "lon": float(c["longitude"]),
+        "tokens": _city_region_tokens(c),
+        "distance_km": dist_km,
+    }
+
+
+def qualifier_conflicts_with_coords(label: str, lat: float, lon: float) -> Tuple[bool, str, str]:
+    """Check whether any country/state qualifier in `label` conflicts with `(lat, lon)` offline.
+
+    Returns `(has_conflict, conflicting_qualifier_raw, actual_pin_map_location)`.
+    """
+    raw_parts = [p.strip() for p in (label or "").split(",") if p.strip()]
+    pin = reverse_geocode_known_city_offline(lat, lon)
+    if len(raw_parts) < 2:
+        return False, "", pin["map_location"]
+    pin_cc = pin["country_code"].upper()
+    for raw_q in raw_parts[1:]:
+        inferred_cc = _infer_cc_from_qualifier(raw_q)
+        if inferred_cc and inferred_cc != pin_cc:
+            return True, raw_q, pin["map_location"]
+    return False, "", pin["map_location"]
+
+
+def resolve_known_city_offline(label: str, config: Optional[Config] = None) -> Optional[Dict[str, Any]]:
+    """Strictly resolve `label` to a known offline GeoNames city (or configured home base).
+
+    Supports English names, accents, Traditional/Simplified Chinese aliases, and prefix alias matches
+    when qualifiers agree (e.g. '布鲁日, Belgium' -> 'Brugge, Belgium'). Returns None if unrecognized.
+    """
+    raw_parts = [p.strip() for p in (label or "").split(",") if p.strip()]
     target_city = _fold_text(raw_parts[0]) if raw_parts else ""
     target_qualifiers = [_fold_text(p) for p in raw_parts[1:]]
+    if not target_city:
+        return None
 
-    if lat is None or lon is None:
+    if config is not None:
         for hb in config.home_bases:
             hb_parts = [p.strip() for p in hb.name.split(",") if p.strip()]
             hb_city = _fold_text(hb_parts[0]) if hb_parts else ""
@@ -1761,76 +1866,122 @@ def _resolve_stop_coords(
                 or f"{target_city} city" == hb_city
                 or target_city == f"{hb_city} city"
             )
+            matched_hb = False
             if _fold_text(label) == hb_full or (city_matches and not target_qualifiers):
-                lat, lon = hb.lat, hb.lon
-                break
-            if city_matches and target_qualifiers:
+                matched_hb = True
+            elif city_matches and target_qualifiers:
                 hb_quals = {_fold_text(p) for p in hb_parts[1:]}
                 expanded_quals = {
                     _US_STATE_FOLDED_TO_ABBR.get(q, _CA_PROV_FOLDED_TO_ABBR.get(q, q))
                     for q in target_qualifiers
                 }
                 if expanded_quals & hb_quals:
-                    lat, lon = hb.lat, hb.lon
-                    break
+                    matched_hb = True
+            if matched_hb:
+                pin = reverse_geocode_known_city_offline(hb.lat, hb.lon)
+                return {
+                    "lat": float(hb.lat),
+                    "lon": float(hb.lon),
+                    "map_location": hb.name,
+                    "city": hb_parts[0] if hb_parts else hb.name,
+                    "region": hb_parts[1] if len(hb_parts) > 1 else pin["region"],
+                    "country_code": pin["country_code"],
+                    "matched_via_alias": _fold_text(label) != hb_full,
+                }
 
-    if (lat is None or lon is None) and target_city:
-        candidate_names = [target_city]
-        if not target_city.endswith(" city"):
-            candidate_names.append(f"{target_city} city")
+    cities = _get_geo_index()["cities"]
+    sidx = _get_search_index()
+    exact_map = sidx["exact"]
 
-        cities = _get_geo_index()["cities"]
-        exact_map = _get_search_index()["exact"]
-        for cand_name in candidate_names:
-            best_match = None
-            best_pop = -1
-            for city_idx, _, _ in exact_map.get(cand_name, ()):
+    def _quals_ok(c: Dict[str, Any]) -> bool:
+        if not target_qualifiers:
+            return True
+        valid_tokens = _city_region_tokens(c)
+        for q in target_qualifiers:
+            q_norm = _US_STATE_FOLDED_TO_ABBR.get(q, _CA_PROV_FOLDED_TO_ABBR.get(q, q))
+            if q not in valid_tokens and q_norm not in valid_tokens:
+                return False
+        return True
+
+    candidate_names = [target_city]
+    if not target_city.endswith(" city"):
+        candidate_names.append(f"{target_city} city")
+
+    best_match: Optional[Dict[str, Any]] = None
+    best_pop = -1
+    matched_via_alias = False
+
+    # Pass 1: Exact name or exact alternate-name match
+    for cand_name in candidate_names:
+        for city_idx, _, is_primary in exact_map.get(cand_name, ()):
+            c = cities[city_idx]
+            if not _quals_ok(c):
+                continue
+            pop = int(c.get("population") or 0)
+            if pop > best_pop:
+                best_pop = pop
+                best_match = c
+                matched_via_alias = not is_primary
+        if best_match is not None:
+            break
+
+    # Pass 2: Safe prefix match on alternate names (e.g. '布鲁日, Belgium' -> '布鲁日历史中心' / Brugge)
+    if best_match is None:
+        min_prefix = 2 if _has_non_ascii(target_city) else 4
+        if len(target_city) >= min_prefix and (target_qualifiers or _has_non_ascii(target_city)):
+            for city_idx, _, alts in sidx["entries"]:
                 c = cities[city_idx]
-                valid_tokens = _city_region_tokens(c)
+                if not _quals_ok(c):
+                    continue
+                if any(alt_f.startswith(target_city) for alt_f, _ in alts):
+                    pop = int(c.get("population") or 0)
+                    if pop > best_pop:
+                        best_pop = pop
+                        best_match = c
+                        matched_via_alias = True
 
-                if target_qualifiers:
-                    ok = True
-                    for q in target_qualifiers:
-                        q_norm = _US_STATE_FOLDED_TO_ABBR.get(q, _CA_PROV_FOLDED_TO_ABBR.get(q, q))
-                        if q not in valid_tokens and q_norm not in valid_tokens:
-                            ok = False
-                            break
-                    if not ok:
-                        continue
+    if best_match is None:
+        return None
 
-                pop = int(c.get("population") or 0)
-                if pop > best_pop:
-                    best_pop = pop
-                    best_match = c
-            if best_match is not None:
-                lat, lon = float(best_match["latitude"]), float(best_match["longitude"])
-                break
+    name = str(best_match.get("name") or "")
+    cc = str(best_match.get("countrycode") or "").upper()
+    adm1 = str(best_match.get("admin1code") or "").strip()
+    canonical = _format_geonames_label(name, cc, adm1)
+    region = adm1 if cc == "US" else (_country_label(cc) if cc else "")
+    return {
+        "lat": float(best_match["latitude"]),
+        "lon": float(best_match["longitude"]),
+        "map_location": canonical,
+        "city": name,
+        "region": region,
+        "country_code": cc or "US",
+        "matched_via_alias": matched_via_alias or (_fold_text(label) != _fold_text(canonical)),
+    }
 
+
+def _resolve_stop_coords(
+    label: str, lat: Optional[float], lon: Optional[float], config: Config
+) -> Tuple[float, float, str, str, str]:
+    resolved_cc: Optional[str] = None
     if lat is None or lon is None:
-        raise ValueError(
-            f"Manual stop '{label}' is missing lat/lon and did not match a known GeoNames city. "
-            "Please add 'lat' and 'lon' fields to that stop."
-        )
+        hit = resolve_known_city_offline(label, config)
+        if hit is None:
+            raise ValueError(
+                f"Location '{label}' did not match a known offline city. "
+                "Please pick a nearby city from the Map Location dropdown, or enter explicit lat/lon."
+            )
+        lat = hit["lat"]
+        lon = hit["lon"]
+        resolved_cc = hit["country_code"]
 
     parts = [p.strip() for p in label.split(",")]
     city = parts[0]
     region = parts[1] if len(parts) > 1 else ""
-    cc = "US"
-    if len(parts) >= 2:
-        last_low = parts[-1].lower()
-        if last_low == "canada" or region.upper() in CA_PROVINCE_ABBR.values():
-            cc = "CA"
-        elif (
-            last_low in {"usa", "united states", "us"}
-            or region.upper() in US_STATE_ABBR.values()
-            or region.lower() in _US_STATE_FOLDED_TO_ABBR
-        ):
-            cc = "US"
-        else:
-            for code, info in _get_geo_index()["countries"].items():
-                if str(info.get("name", "")).lower() == last_low or _country_label(code).lower() == last_low:
-                    cc = code.upper()
-                    break
+    cc = resolved_cc or "US"
+    if not resolved_cc and len(parts) >= 2:
+        inferred = _infer_cc_from_qualifier(parts[-1]) or _infer_cc_from_qualifier(region)
+        if inferred:
+            cc = inferred
     return float(lat), float(lon), city, region, cc
 
 

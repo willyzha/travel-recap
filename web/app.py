@@ -33,8 +33,12 @@ from core import __version__
 from core.clustering import (
     _finalize_trip_dict,
     _fold_text,
+    _has_non_ascii,
     _resolve_stop_coords,
     enrich_road_routes,
+    qualifier_conflicts_with_coords,
+    resolve_known_city_offline,
+    reverse_geocode_known_city_offline,
     run_stage1,
     search_cities_offline,
     upload_video_to_immich,
@@ -599,6 +603,7 @@ def resume_job(job_id: str) -> Dict[str, Any]:
     if not job or not job.trip_data or not job.config:
         raise HTTPException(status_code=404, detail="Saved session not found.")
     _ensure_job_provider(job)
+    _migrate_job_locations(job)
     st = _read_ui_state()
     st["last_job_id"] = job.job_id
     st["auto_resume_after_update"] = False
@@ -817,6 +822,7 @@ def get_itinerary(job_id: str) -> Dict[str, Any]:
     job = job_manager.get_job(job_id)
     if not job or not job.trip_data:
         raise HTTPException(status_code=404, detail="Itinerary not ready")
+    _migrate_job_locations(job)
     return {"job_id": job_id, "trip_data": job.trip_data}
 
 
@@ -912,6 +918,145 @@ def _stop_matches_home_base(
         ):
             return True
     return False
+
+
+def _migrate_job_locations(job: JobState) -> bool:
+    """Gracefully migrate saved stops whose map_location holds an alias/Chinese or invalid name.
+
+    - Known aliases (e.g. '渥太华, Canada', '布鲁日, Belgium', '巴黎, France', '伦敦, England'):
+      move the non-canonical name into `nickname`, normalize `map_location` to the canonical
+      offline city, and if the saved pin is in a conflicting country (>150 km away), auto-snap
+      the pin to the matched city and recalculate routes/distances.
+    - Unrecognized names (e.g. '圣米歇尔山, France'):
+      move the custom/Chinese name into `nickname`, set `map_location` to the actual offline city
+      at the saved pin, and attach `location_warning` whenever the country/region conflicts (or
+      when a non-ASCII name couldn't be verified) so the user can update the pin cleanly.
+    """
+    if not job.trip_data or not job.config:
+        return False
+    stops = job.trip_data.get("stops") or []
+    if not stops:
+        return False
+
+    cfg = job.config
+    changed = False
+    coords_changed = False
+    moved_indices: set[int] = set()
+
+    for idx, st in enumerate(stops):
+        raw_map_loc = str(st.get("map_location") or st.get("label") or "").strip()
+        if not raw_map_loc:
+            continue
+        raw_nick = str(st.get("nickname") or "").strip()
+        lat = float(st.get("lat") or 0.0)
+        lon = float(st.get("lon") or 0.0)
+
+        hit = resolve_known_city_offline(raw_map_loc, cfg)
+        if hit is not None:
+            has_conflict, _, _ = qualifier_conflicts_with_coords(raw_map_loc, lat, lon)
+            dist_to_hit = haversine_km(lat, lon, hit["lat"], hit["lon"])
+            needs_canonical = (
+                hit["matched_via_alias"]
+                or _has_non_ascii(raw_map_loc)
+                or _fold_text(raw_map_loc) != _fold_text(hit["map_location"])
+            )
+            if has_conflict and dist_to_hit > 150.0:
+                # Saved pin was stuck in the wrong country (e.g. '布鲁日, Belgium' at North America coords)
+                if not raw_nick and needs_canonical:
+                    st["nickname"] = raw_map_loc
+                st["map_location"] = hit["map_location"]
+                st["lat"] = round(hit["lat"], 5)
+                st["lon"] = round(hit["lon"], 5)
+                st["region"] = hit["region"]
+                st["country_code"] = hit["country_code"]
+                st["route_coords"] = None
+                st["corridor_waypoints"] = []
+                st.pop("location_warning", None)
+                display_label = st.get("nickname") or st["map_location"]
+                st["label"] = display_label
+                st["city"] = display_label.split(",")[0].strip()
+                moved_indices.add(idx)
+                coords_changed = True
+                changed = True
+            elif needs_canonical or str(st.get("country_code") or "").upper() != hit["country_code"]:
+                if not raw_nick and needs_canonical:
+                    st["nickname"] = raw_map_loc
+                st["map_location"] = hit["map_location"]
+                st["region"] = hit["region"]
+                st["country_code"] = hit["country_code"]
+                display_label = st.get("nickname") or st["map_location"]
+                st["label"] = display_label
+                st["city"] = display_label.split(",")[0].strip()
+                changed = True
+            elif st.get("location_warning") and not has_conflict:
+                # Already valid canonical map_location; check whether nickname itself still conflicts
+                nick_conflict, _, _ = (
+                    qualifier_conflicts_with_coords(raw_nick, lat, lon) if raw_nick else (False, "", "")
+                )
+                if not nick_conflict:
+                    st.pop("location_warning", None)
+                    changed = True
+        else:
+            # Unrecognized map_location (e.g. '圣米歇尔山, France' or custom landmark)
+            pin = reverse_geocode_known_city_offline(lat, lon)
+            has_conflict, bad_qual, pin_label = qualifier_conflicts_with_coords(raw_map_loc, lat, lon)
+            if not raw_nick:
+                st["nickname"] = raw_map_loc
+            st["map_location"] = pin["map_location"]
+            st["region"] = pin["region"]
+            st["country_code"] = pin["country_code"]
+            display_label = st.get("nickname") or st["map_location"]
+            st["label"] = display_label
+            st["city"] = display_label.split(",")[0].strip()
+            if has_conflict:
+                st["location_warning"] = (
+                    f"Pin is currently in {pin_label}, which does not match \"{bad_qual}\" "
+                    f"in \"{raw_map_loc}\". Choose a nearby city in {bad_qual} from the Map Location box above."
+                )
+            elif _has_non_ascii(raw_map_loc):
+                st["location_warning"] = (
+                    f"Moved \"{raw_map_loc}\" to Display Nickname and matched current pin to {pin_label}. "
+                    "Verify this pin is right, or pick a nearby city above."
+                )
+            changed = True
+
+    if not changed:
+        return False
+
+    if coords_changed:
+        for i, st in enumerate(stops):
+            st["index"] = i
+            if i == 0:
+                st["distance_from_prev_km"] = 0.0
+                st["route_coords"] = None
+                st["corridor_waypoints"] = []
+            else:
+                prev = stops[i - 1]
+                st["distance_from_prev_km"] = round(
+                    haversine_km(prev["lat"], prev["lon"], st["lat"], st["lon"]), 1
+                )
+                if i in moved_indices or (i - 1) in moved_indices:
+                    st["route_coords"] = None
+                    st["corridor_waypoints"] = []
+        updated = _finalize_trip_dict(
+            title=str(job.trip_data.get("title") or cfg.title_text),
+            subtitle=str(job.trip_data.get("subtitle") or cfg.subtitle_text),
+            year=int(job.trip_data.get("year") or cfg.year),
+            config=cfg,
+            stops=stops,
+            home_bases=cfg.home_bases,
+        )
+        enrich_road_routes(updated, cfg)
+        _apply_summary_overrides(updated, job.trip_data.get("summary_overrides"))
+        job.trip_data = updated
+
+    try:
+        cfg.trip_data_path.write_text(json.dumps(job.trip_data, indent=2), encoding="utf-8")
+        job.updated_at = time.time()
+        job_manager.save_job(job)
+    except Exception:
+        pass
+    return True
 
 
 def _apply_summary_overrides(trip_data: Dict[str, Any], raw_overrides: Optional[Dict[str, Any]]) -> None:
@@ -1019,21 +1164,32 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
                 st["lon"] = round(res_lon, 5)
                 st["region"] = region
                 st["country_code"] = cc
+                st.pop("location_warning", None)
                 if abs(st["lat"] - old_lat) > 1e-4 or abs(st["lon"] - old_lon) > 1e-4:
                     curr_moved = True
             elif map_loc_changed:
-                try:
-                    res_lat, res_lon, _, region, cc = _resolve_stop_coords(new_map_loc, None, None, cfg)
-                    st["lat"] = round(res_lat, 5)
-                    st["lon"] = round(res_lon, 5)
-                    st["region"] = region
-                    st["country_code"] = cc
-                    if abs(st["lat"] - old_lat) > 1e-4 or abs(st["lon"] - old_lon) > 1e-4:
-                        curr_moved = True
-                except ValueError:
-                    # Custom landmark/neighborhood rename (e.g. "Zion National Park, UT" or "Boston Harbor, MA"):
-                    # keep the stop's existing GPS coordinates cleanly.
-                    pass
+                hit = resolve_known_city_offline(new_map_loc, cfg)
+                if hit is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Map location '{new_map_loc}' was not found in the offline city database. "
+                            "Pick a nearby city from the Map Location dropdown, and put custom or "
+                            "Chinese landmark names in Display Nickname instead."
+                        ),
+                    )
+                typed_map_loc = new_map_loc
+                if hit["matched_via_alias"] or _has_non_ascii(typed_map_loc):
+                    new_map_loc = hit["map_location"]
+                    if not new_nick:
+                        new_nick = typed_map_loc
+                st["lat"] = round(hit["lat"], 5)
+                st["lon"] = round(hit["lon"], 5)
+                st["region"] = hit["region"]
+                st["country_code"] = hit["country_code"]
+                st.pop("location_warning", None)
+                if abs(st["lat"] - old_lat) > 1e-4 or abs(st["lon"] - old_lon) > 1e-4:
+                    curr_moved = True
 
             st["map_location"] = new_map_loc
             st["nickname"] = new_nick
@@ -1072,10 +1228,24 @@ def update_itinerary(job_id: str, req: ItineraryUpdateRequest) -> Dict[str, Any]
             nick = (edit.nickname or "").strip()
             if not map_loc:
                 continue
-            try:
+            if edit.lat is not None and edit.lon is not None:
                 lat, lon, _, region, cc = _resolve_stop_coords(map_loc, edit.lat, edit.lon, cfg)
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            else:
+                hit = resolve_known_city_offline(map_loc, cfg)
+                if hit is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Map location '{map_loc}' was not found in the offline city database. "
+                            "Pick a nearby city from the Map Location dropdown (or enter lat/lon), "
+                            "and put custom or Chinese landmark names in Display Nickname."
+                        ),
+                    )
+                if hit["matched_via_alias"] or _has_non_ascii(map_loc):
+                    if not nick:
+                        nick = map_loc
+                    map_loc = hit["map_location"]
+                lat, lon, region, cc = hit["lat"], hit["lon"], hit["region"], hit["country_code"]
             display_label = nick if nick else map_loc
             display_city = display_label.split(",")[0].strip()
             curr_moved = True

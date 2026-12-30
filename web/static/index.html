@@ -408,6 +408,15 @@
           </select>
         </div>
         <div>
+          <label>Earth Color</label>
+          <select id="basemap">
+            <option value="esri" selected>Bright Sunlit Green (Default)</option>
+            <option value="physical">Light-Green Physical Relief</option>
+            <option value="sentinel">Vibrant Deep Emerald</option>
+            <option value="sentinel_dark">Classic Moody Dark</option>
+          </select>
+        </div>
+        <div>
           <label>Photos</label>
           <select id="show-photos">
             <option value="true" selected>Show Highlight Photos</option>
@@ -528,18 +537,6 @@
                 <option value="30" selected>30 fps (Fast & Smooth — Default)</option>
                 <option value="60">60 fps (Ultra Smooth)</option>
               </select>
-            </div>
-            <div>
-              <div class="label-row">
-                <label>Earth Map Style</label>
-                <button class="field-reset" type="button" data-reset-for="basemap" title="Reset to Bright Sunlit Satellite">↺ Reset</button>
-              </div>
-              <select id="basemap">
-                <option value="esri" selected>Bright Sunlit Satellite (Default)</option>
-                <option value="physical">Light-Green Physical Relief</option>
-                <option value="sentinel">Bright Sentinel-2 Cloudless</option>
-              </select>
-              <div class="hint">Sunlit green land &amp; turquoise oceans — locked to uniform zoom tiles for zero flicker.</div>
             </div>
             <div>
               <div class="label-row">

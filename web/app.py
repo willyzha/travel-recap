@@ -189,7 +189,7 @@ class StopPhotoRequest(BaseModel):
 class RenderRequest(BaseModel):
     theme: str = Field("editorial", pattern="^(editorial|apple)$")
     units: str = Field("km", pattern="^(km|mi)$")
-    basemap: str = Field("esri", pattern="^(esri|physical|sentinel)$")
+    basemap: str = Field("esri", pattern="^(esri|physical|sentinel|sentinel_dark)$")
     show_photos: bool = True
     resolution: str = Field("1080x1920", pattern=r"^\d+x\d+$")
     fps: int = Field(30, ge=10, le=60)

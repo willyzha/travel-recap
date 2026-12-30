@@ -157,7 +157,7 @@ def main() -> int:
     parser.add_argument("--intro", type=float, default=1.8, help="Intro duration in seconds (default: 1.8).")
     parser.add_argument("--outro", type=float, default=14.0, help="Outro duration in seconds (default: 14.0).")
     parser.add_argument("--theme", choices=["editorial", "apple"], default="editorial")
-    parser.add_argument("--basemap", choices=["esri", "physical", "sentinel"], default="esri")
+    parser.add_argument("--basemap", choices=["esri", "physical", "sentinel", "sentinel_dark"], default="esri")
     parser.add_argument("--workers", type=int, default=0, help="Local Chromium worker count (0 = auto).")
     args = parser.parse_args()
 

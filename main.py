@@ -41,7 +41,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--outro", type=float, default=None, help="Override OUTRO_SEC (final spinning globe duration).")
     parser.add_argument("--units", choices=["km", "mi"], default=None, help="Distance display units ('km' or 'mi').")
     parser.add_argument("--theme", choices=["editorial", "apple"], default=None, help="Visual theme ('editorial' or 'apple').")
-    parser.add_argument("--basemap", choices=["esri", "physical", "sentinel"], default=None, help="Earth map style ('esri', 'physical', or 'sentinel').")
+    parser.add_argument("--basemap", choices=["esri", "physical", "sentinel", "sentinel_dark"], default=None, help="Earth color/style ('esri', 'physical', 'sentinel', or 'sentinel_dark').")
     parser.add_argument("--no-photos", action="store_true", help="Exclude all photos and animate travelling locations only.")
     parser.add_argument("--auto-home", action="store_true", help="Auto-detect primary home base from photo density.")
     parser.add_argument("--lossless-frames", action="store_true", help="Pipe PNG frames to FFmpeg instead of JPEG.")

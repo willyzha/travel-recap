@@ -17,7 +17,7 @@ def test_web_capabilities_and_city_search() -> None:
     resp = client.get("/api/capabilities")
     assert resp.status_code == 200
     body = resp.json()
-    assert body["version"] == "0.1.19"
+    assert body["version"] == "0.1.20"
     assert body["default_home_base"]["name"] == "New York City, NY"
 
     cities = client.get("/api/cities?q=Paris").json()["cities"]
@@ -284,6 +284,7 @@ def test_basemap_config_and_render_request_validation() -> None:
     assert RenderRequest().basemap == "esri"
     assert RenderRequest(basemap="physical").basemap == "physical"
     assert RenderRequest(basemap="sentinel").basemap == "sentinel"
+    assert RenderRequest(basemap="sentinel_dark").basemap == "sentinel_dark"
     assert RenderRequest(draft=True, outro_sec=16.0).outro_sec == 16.0
 
 

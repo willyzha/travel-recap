@@ -17,7 +17,9 @@
   const THEME = (params.get("theme") || "editorial").toLowerCase() === "apple" ? "apple" : "editorial";
   const URL_UNITS = (params.get("units") || "").toLowerCase();
   const RAW_BASEMAP = (params.get("basemap") || "esri").toLowerCase();
-  const BASEMAP = (RAW_BASEMAP === "physical" || RAW_BASEMAP === "sentinel") ? RAW_BASEMAP : "esri";
+  const BASEMAP = (RAW_BASEMAP === "physical" || RAW_BASEMAP === "sentinel" || RAW_BASEMAP === "sentinel_dark")
+    ? RAW_BASEMAP
+    : "esri";
   const PHOTOS_BASE = (params.get("photosBase") || "").replace(/\/+$/, "");
   const CACHE_BUST = params.get("v") || "";
   const SHOW_PHOTOS_PARAM = (params.get("showPhotos") || "").toLowerCase();
@@ -781,6 +783,17 @@
         rasterContrast: 0.02,
         skyColor: "#5eaef5",
         horizonColor: "#b7dfff",
+      },
+      sentinel_dark: {
+        tiles: ["https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/GoogleMapsCompatible/{z}/{y}/{x}.jpg"],
+        attribution: "Sentinel-2 cloudless © EOX",
+        maxzoom: 13,
+        oceanColor: IS_EDITORIAL ? "#0b1a28" : "#0b2036",
+        rasterBrightnessMin: 0.05,
+        rasterSaturation: IS_EDITORIAL ? -0.04 : 0.06,
+        rasterContrast: 0.05,
+        skyColor: "#2d5580",
+        horizonColor: "#6e9ac4",
       },
     };
     const basemapCfg = BASEMAP_PRESETS[BASEMAP] || BASEMAP_PRESETS.esri;
